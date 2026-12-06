@@ -4,6 +4,8 @@
 //! Security posture: mutations are permission-gated (when `authRequired` is
 //! on), passwords are hashed/verified off the async runtime, login attempts are
 //! rate-limited, and every field is validated before it reaches the store.
+use std::collections::HashSet;
+
 use axum::{
     body::Body,
     extract::{Path, Request, State},
@@ -3927,6 +3929,229 @@ pub async fn delete_campaign(
     store.campaign_workspace.remove(&id);
     tracing::info!(campaign = %id, "campaign deleted");
     Ok(Json(json!({ "ok": true })))
+}
+
+// ---- link-in-bio page ----
+
+const LINK_THEMES: [&str; 3] = ["light", "dark", "accent"];
+const MAX_LINK_ROWS: usize = 20;
+const MAX_LINK_LABEL: usize = 80;
+const MAX_LINK_URL: usize = 500;
+const MAX_LINK_BIO: usize = 300;
+const MAX_LINK_AVATAR: usize = 1000;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPageInput {
+    pub title: String,
+    pub bio: String,
+    pub slug: String,
+    #[serde(default)]
+    pub avatar_url: String,
+    #[serde(default)]
+    pub theme: String,
+    #[serde(default)]
+    pub accent: String,
+    #[serde(default)]
+    pub published: bool,
+    #[serde(default)]
+    pub links: Vec<LinkItem>,
+}
+
+/// Public slugs are lowercase letters/digits/hyphens, never leading/trailing
+/// hyphen, 2–40 characters. Empty is allowed while the page is a draft.
+fn valid_link_slug(slug: &str) -> bool {
+    let bytes = slug.as_bytes();
+    if !(2..=40).contains(&bytes.len()) {
+        return false;
+    }
+    if !bytes[0].is_ascii_alphanumeric() || !bytes[bytes.len() - 1].is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+/// Only web/messaging schemes are allowed, so a saved link can never become a
+/// `javascript:` / `data:` script when a visitor opens it.
+fn valid_link_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || lower.starts_with("mailto:")
+        || lower.starts_with("tel:")
+}
+
+/// Avatars may be remote or same-origin uploads (`/api/brand/images/...`).
+fn valid_avatar_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("https://")
+        || lower.starts_with("http://")
+        || (url.starts_with('/') && !url.starts_with("//"))
+}
+
+fn normalize_link_page(input: LinkPageInput) -> Result<LinkPage, ApiError> {
+    let title = input.title.trim().to_string();
+    let bio = input.bio.trim().to_string();
+    let slug = input.slug.trim().to_ascii_lowercase();
+    let avatar_url = input.avatar_url.trim().to_string();
+    let theme = input.theme.trim().to_ascii_lowercase();
+    let theme = if theme.is_empty() {
+        "light".to_string()
+    } else {
+        theme
+    };
+    let mut accent = input.accent.trim().to_ascii_lowercase();
+    if accent.is_empty() {
+        accent = "#111111".into();
+    }
+
+    validate_len("title", &title, MAX_TEXT)?;
+    validate_len("bio", &bio, MAX_LINK_BIO)?;
+    validate_len("avatarUrl", &avatar_url, MAX_LINK_AVATAR)?;
+    if !LINK_THEMES.contains(&theme.as_str()) {
+        return Err(ApiError::bad_request("theme must be light, dark or accent"));
+    }
+    if !is_hex_color(&accent) {
+        return Err(ApiError::bad_request("accent must be a #RRGGBB colour"));
+    }
+    if input.published && slug.is_empty() {
+        return Err(ApiError::bad_request(
+            "choose a page link before publishing",
+        ));
+    }
+    if !slug.is_empty() && !valid_link_slug(&slug) {
+        return Err(ApiError::bad_request(
+            "page link must be 2–40 lowercase letters, numbers or hyphens",
+        ));
+    }
+    if input.published && title.is_empty() {
+        return Err(ApiError::bad_request(
+            "page title is required before publishing",
+        ));
+    }
+    if !avatar_url.is_empty() && !valid_avatar_url(&avatar_url) {
+        return Err(ApiError::bad_request(
+            "avatar URL must be an https/http URL or an uploaded image path",
+        ));
+    }
+    if input.links.len() > MAX_LINK_ROWS {
+        return Err(ApiError::bad_request(&format!(
+            "links must have at most {MAX_LINK_ROWS} items"
+        )));
+    }
+
+    let mut used = HashSet::new();
+    let mut links = Vec::with_capacity(input.links.len());
+    for item in input.links {
+        let label = item.label.trim().to_string();
+        let url = item.url.trim().to_string();
+        if label.is_empty() {
+            return Err(ApiError::bad_request("link label is required"));
+        }
+        validate_len("link label", &label, MAX_LINK_LABEL)?;
+        if url.is_empty() {
+            return Err(ApiError::bad_request("link URL is required"));
+        }
+        validate_len("link URL", &url, MAX_LINK_URL)?;
+        if !valid_link_url(&url) {
+            return Err(ApiError::bad_request(
+                "link URL must start with https://, http://, mailto: or tel:",
+            ));
+        }
+        let mut id = item.id.trim().to_string();
+        if id.is_empty() || id.len() > 64 || !used.insert(id.clone()) {
+            id = uid("lnk");
+            used.insert(id.clone());
+        }
+        links.push(LinkItem {
+            id,
+            label,
+            url,
+            enabled: item.enabled,
+        });
+    }
+
+    Ok(LinkPage {
+        title,
+        bio,
+        slug,
+        avatar_url,
+        theme,
+        accent,
+        published: input.published,
+        links,
+        updated_at: stamp(),
+    })
+}
+
+fn is_hex_color(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit)
+}
+
+pub async fn get_link_page(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<LinkPage>, ApiError> {
+    let store = s.read().await;
+    let ws_id = active_workspace_id(&store, &headers)?;
+    let page = store
+        .workspace(&ws_id)
+        .map(|w| w.link_page.clone())
+        .unwrap_or_default();
+    Ok(Json(page))
+}
+
+pub async fn save_link_page(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    AppJson(input): AppJson<LinkPageInput>,
+) -> Result<Json<LinkPage>, ApiError> {
+    let mut store = s.write().await;
+    require_perm(&mut store, &headers, "campaigns.write")?;
+    let ws_id = active_workspace_id(&store, &headers)?;
+    let page = normalize_link_page(input)?;
+
+    if !page.slug.is_empty()
+        && store.workspaces.iter().any(|w| {
+            w.id != ws_id
+                && !w.link_page.slug.is_empty()
+                && w.link_page.slug.eq_ignore_ascii_case(&page.slug)
+        })
+    {
+        return Err(ApiError::bad_request(
+            "that page link is already in use — choose another one",
+        ));
+    }
+
+    let workspace = store
+        .workspace_mut(&ws_id)
+        .ok_or_else(|| ApiError::not_found("workspace not found"))?;
+    workspace.link_page = page.clone();
+    tracing::info!(workspace = %ws_id, slug = %page.slug, "link page saved");
+    Ok(Json(page))
+}
+
+pub async fn get_public_link_page(
+    State(s): State<AppState>,
+    Path(slug): Path<String>,
+) -> Result<Json<LinkPage>, ApiError> {
+    let store = s.read().await;
+    let requested = slug.trim().to_ascii_lowercase();
+    let page = store
+        .workspaces
+        .iter()
+        .filter(|w| w.link_page.published)
+        .find(|w| w.link_page.slug.eq_ignore_ascii_case(&requested))
+        .map(|w| {
+            let mut page = w.link_page.clone();
+            page.links.retain(|link| link.enabled);
+            page
+        })
+        .ok_or_else(|| ApiError::not_found("link page not found"))?;
+    Ok(Json(page))
 }
 
 // ---- brand fonts (self-hosted uploads) ----

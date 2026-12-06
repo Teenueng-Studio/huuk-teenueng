@@ -12,6 +12,7 @@ import WorkspaceSetupPage from '@/pages/WorkspaceSetupPage.vue'
 const ComponentsPage = () => import('@/pages/ComponentsPage.vue')
 const ReadPage = () => import('@/pages/ReadPage.vue')
 const ReviewPage = () => import('@/pages/ReviewPage.vue')
+const PublicLinksPage = () => import('@/pages/PublicLinksPage.vue')
 const NotFoundPage = () => import('@/pages/NotFoundPage.vue')
 
 // One sheet, one route — routes derived from the hub registry (compact IA).
@@ -57,6 +58,7 @@ const legacy: RouteRecordRaw[] = [
     },
   },
   { path: '/members', redirect: (to) => ({ path: '/branding', query: { ...to.query, tab: 'members' } }) },
+  { path: '/links', redirect: (to) => ({ path: '/promote', query: { ...to.query, tab: 'links' } }) },
 ]
 
 const routes: RouteRecordRaw[] = [
@@ -77,6 +79,8 @@ const routes: RouteRecordRaw[] = [
   { path: '/read/:slug', component: ReadPage, meta: { standalone: true, public: true } },
   // Public review link (no app shell, no login required).
   { path: '/review/:token', component: ReviewPage, meta: { standalone: true, public: true } },
+  // Public link-in-bio page (one per workspace, no app shell).
+  { path: '/l/:slug', component: PublicLinksPage, meta: { standalone: true, public: true } },
   // Design-system gallery (dev reference).
   { path: '/components', component: ComponentsPage, meta: { standalone: true, public: true } },
   { path: '/:pathMatch(.*)*', component: NotFoundPage },

@@ -170,6 +170,31 @@ export interface Campaign {
   updatedAt: string
 }
 
+export type LinkTheme = 'light' | 'dark' | 'accent'
+
+export interface LinkItem {
+  id: string
+  label: string
+  url: string
+  enabled: boolean
+}
+
+/** The workspace's public link-in-bio page (served at `/#/l/{slug}`). */
+export interface LinkPage {
+  title: string
+  bio: string
+  slug: string
+  avatarUrl: string
+  theme: LinkTheme
+  accent: string
+  published: boolean
+  links: LinkItem[]
+  updatedAt: string
+}
+
+/** Fields the builder writes; the server stamps `updatedAt`. */
+export type LinkPageInput = Omit<LinkPage, 'updatedAt'>
+
 export interface PlatformGoal {
   platform: string
   start: number
@@ -349,6 +374,22 @@ export const brand: Brand = {
   fillOpacity: 100,
   strokeWidth: 0,
   shadow: 'soft',
+}
+
+export const linkPage: LinkPage = {
+  title: 'Studio Channel',
+  bio: 'Slow living, honest reviews — links to everything we make.',
+  slug: 'studio-channel',
+  avatarUrl: '',
+  theme: 'light',
+  accent: '#111111',
+  published: true,
+  links: [
+    { id: 'lnk-youtube', label: 'Latest video', url: 'https://www.youtube.com/@studiochannel', enabled: true },
+    { id: 'lnk-shop', label: 'Shop the collection', url: 'https://example.com/shop', enabled: true },
+    { id: 'lnk-newsletter', label: 'Join the newsletter', url: 'https://example.com/newsletter', enabled: true },
+  ],
+  updatedAt: '2026-03-01 09:00',
 }
 
 export const platformGoals: PlatformGoal[] = [

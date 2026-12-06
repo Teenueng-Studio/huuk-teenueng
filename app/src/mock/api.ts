@@ -2,13 +2,13 @@
 // Every fetcher returns a copy (like a real API); swap with HTTP later.
 import {
   posts, setup, ideas, hashtagGroups, metrics, txns, brand, uid, connections, workspaces, PERMISSIONS,
-  content, contentSummary, campaigns, live, ads, adsFlags,
+  content, contentSummary, campaigns, live, ads, adsFlags, linkPage,
 } from './db'
 import type {
   Post, SetupConfig, Idea, HashtagGroup, Metric, Txn, Brand, Status,
   PlatformConnection, PlatformId, User, Permission,
   Content, ContentRevision, ContentSummary, PublicContent, FontAsset, Campaign, WorkspaceSummary, LiveData,
-  MockWorkspace, WorkspaceMembers,
+  MockWorkspace, WorkspaceMembers, LinkPage, LinkPageInput,
   AdCampaign, AdsView,
 } from './db'
 import type {
@@ -747,6 +747,103 @@ export async function deleteFont(name: string): Promise<FontAsset[]> {
   if (index < 0) throw new Error('font not found')
   fonts.splice(index, 1)
   return clone(fonts)
+}
+
+// ---- link-in-bio page ----
+
+const LINK_THEMES = ['light', 'dark', 'accent'] as const
+const MAX_LINK_ROWS = 20
+const MAX_LINK_LABEL = 80
+const MAX_LINK_URL = 500
+const MAX_LINK_BIO = 300
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+function validLinkSlug(slug: string): boolean {
+  return /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])$/.test(slug)
+}
+
+function validLinkUrl(url: string): boolean {
+  return /^(https?:\/\/|mailto:|tel:)/i.test(url)
+}
+
+function validAvatarUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url) || (url.startsWith('/') && !url.startsWith('//'))
+}
+
+function normalizeLinkPage(input: LinkPageInput): LinkPage {
+  const title = input.title.trim()
+  const bio = input.bio.trim()
+  const slug = input.slug.trim().toLowerCase()
+  const avatarUrl = input.avatarUrl.trim()
+  const theme = (input.theme || 'light').trim().toLowerCase() as LinkPage['theme']
+  const accent = (input.accent || '#111111').trim().toLowerCase()
+
+  checkLen('title', title, MAX_TEXT)
+  checkLen('bio', bio, MAX_LINK_BIO)
+  checkLen('avatarUrl', avatarUrl, 1000)
+  if (!LINK_THEMES.includes(theme)) throw new Error('theme must be light, dark or accent')
+  if (!HEX_COLOR.test(accent)) throw new Error('accent must be a #RRGGBB colour')
+  if (input.published && !slug) throw new Error('choose a page link before publishing')
+  if (slug && !validLinkSlug(slug)) {
+    throw new Error('page link must be 2–40 lowercase letters, numbers or hyphens')
+  }
+  if (input.published && !title) throw new Error('page title is required before publishing')
+  if (avatarUrl && !validAvatarUrl(avatarUrl)) {
+    throw new Error('avatar URL must be an https/http URL or an uploaded image path')
+  }
+  if (input.links.length > MAX_LINK_ROWS) {
+    throw new Error(`links must have at most ${MAX_LINK_ROWS} items`)
+  }
+
+  const used = new Set<string>()
+  const links = input.links.map((item) => {
+    const label = item.label.trim()
+    const url = item.url.trim()
+    if (!label) throw new Error('link label is required')
+    checkLen('link label', label, MAX_LINK_LABEL)
+    if (!url) throw new Error('link URL is required')
+    checkLen('link URL', url, MAX_LINK_URL)
+    if (!validLinkUrl(url)) {
+      throw new Error('link URL must start with https://, http://, mailto: or tel:')
+    }
+    let id = item.id.trim()
+    if (!id || id.length > 64 || used.has(id)) id = uid('lnk')
+    used.add(id)
+    return { id, label, url, enabled: item.enabled }
+  })
+
+  return {
+    title,
+    bio,
+    slug,
+    avatarUrl,
+    theme,
+    accent,
+    published: input.published,
+    links,
+    updatedAt: stamp(),
+  }
+}
+
+export async function getLinkPage(): Promise<LinkPage> {
+  await wait(60)
+  return clone(linkPage)
+}
+
+export async function saveLinkPage(input: LinkPageInput): Promise<LinkPage> {
+  requirePerm('campaigns.write')
+  await wait(200)
+  Object.assign(linkPage, normalizeLinkPage(input))
+  return clone(linkPage)
+}
+
+export async function getPublicLinkPage(slug: string): Promise<LinkPage> {
+  await wait(60)
+  const requested = slug.trim().toLowerCase()
+  if (!linkPage.published || linkPage.slug.toLowerCase() !== requested) {
+    throw new Error('404 link page not found')
+  }
+  return clone({ ...linkPage, links: linkPage.links.filter((link) => link.enabled) })
 }
 
 export async function saveBrand(patch: Partial<Brand>): Promise<Brand> {
@@ -1870,6 +1967,7 @@ const _api: Api = {
   listPosts, getSetup, saveSetup, addOption, addUser, removeUser, addRole, removeRole,
   register, login, changePassword, updateProfile, setPlan, me, logout, listAccounts, deleteAccount, resetAccountPassword, logoutAll,
   listFonts, uploadFont, deleteFont, uploadBrandImage, deleteBrandImage,
+  getLinkPage, saveLinkPage, getPublicLinkPage,
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign,
   lockPost, unlockPost, updatePost, addPost, deletePost,
   listIdeas, addIdea, toggleIdea, promoteIdea,

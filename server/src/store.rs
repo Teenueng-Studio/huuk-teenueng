@@ -1304,6 +1304,7 @@ pub fn blank_workspace_for(id: &str, name: &str, owner: &str) -> Workspace {
         live: crate::model::LiveData::default(),
         ads: crate::model::AdsData::default(),
         ads_manage: false,
+        link_page: crate::model::LinkPage::default(),
     }
 }
 
@@ -3412,6 +3413,36 @@ impl Store {
                 live: seed_live(),
                 ads: seed_ads(),
                 ads_manage: false,
+                link_page: crate::model::LinkPage {
+                    title: "Studio Channel".into(),
+                    bio: "Slow living, honest reviews — links to everything we make.".into(),
+                    slug: "studio-channel".into(),
+                    avatar_url: String::new(),
+                    theme: "light".into(),
+                    accent: "#111111".into(),
+                    published: true,
+                    links: vec![
+                        crate::model::LinkItem {
+                            id: "lnk-youtube".into(),
+                            label: "Latest video".into(),
+                            url: "https://www.youtube.com/@studiochannel".into(),
+                            enabled: true,
+                        },
+                        crate::model::LinkItem {
+                            id: "lnk-shop".into(),
+                            label: "Shop the collection".into(),
+                            url: "https://example.com/shop".into(),
+                            enabled: true,
+                        },
+                        crate::model::LinkItem {
+                            id: "lnk-newsletter".into(),
+                            label: "Join the newsletter".into(),
+                            url: "https://example.com/newsletter".into(),
+                            enabled: true,
+                        },
+                    ],
+                    updated_at: stamp(),
+                },
             }],
             content: seed_content(),
             campaigns: seed_campaigns(),
@@ -3498,6 +3529,7 @@ impl Store {
             workspace.live = crate::model::LiveData::default();
             workspace.ads = crate::model::AdsData::default();
             workspace.ads_manage = false;
+            workspace.link_page = crate::model::LinkPage::default();
         }
         store.setup.users.clear();
         store.setup.owner = String::new();

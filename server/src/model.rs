@@ -635,6 +635,88 @@ pub struct Workspace {
     /// budgets, create). Writes stay impossible until this is true.
     #[serde(default)]
     pub ads_manage: bool,
+    /// The workspace's public link-in-bio page (`/#/l/{slug}`).
+    #[serde(default)]
+    pub link_page: LinkPage,
+}
+
+/// The workspace's link-in-bio page: profile, one public URL and the links
+/// visitors see. One page per workspace, stored inside the workspace so it
+/// follows the existing snapshot/normalized persistence without new tables.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(
+    export,
+    export_to = "../../app/src/api/types/",
+    rename_all = "camelCase"
+)]
+pub struct LinkPage {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub bio: String,
+    /// Public slug (`/[a-z0-9-]{2,40}` when published).
+    #[serde(default)]
+    pub slug: String,
+    #[serde(default)]
+    pub avatar_url: String,
+    /// Background preset: light | dark | accent.
+    #[serde(default = "default_link_theme")]
+    pub theme: String,
+    /// Button/accent colour as `#RRGGBB`.
+    #[serde(default = "default_link_accent")]
+    pub accent: String,
+    #[serde(default)]
+    pub published: bool,
+    #[serde(default)]
+    pub links: Vec<LinkItem>,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+impl Default for LinkPage {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            bio: String::new(),
+            slug: String::new(),
+            avatar_url: String::new(),
+            theme: default_link_theme(),
+            accent: default_link_accent(),
+            published: false,
+            links: Vec::new(),
+            updated_at: String::new(),
+        }
+    }
+}
+
+/// One row on a [`LinkPage`]. Disabled rows are kept while editing but never
+/// sent to the public endpoint.
+#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(
+    export,
+    export_to = "../../app/src/api/types/",
+    rename_all = "camelCase"
+)]
+pub struct LinkItem {
+    pub id: String,
+    pub label: String,
+    pub url: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+fn default_link_theme() -> String {
+    "light".into()
+}
+
+fn default_link_accent() -> String {
+    "#111111".into()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Wire shape of a workspace for the switcher (no brand/connection payloads).

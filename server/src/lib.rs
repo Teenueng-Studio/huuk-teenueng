@@ -368,6 +368,14 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
             get(handlers::get_brand).patch(handlers::save_brand),
         )
         .route(
+            "/api/links",
+            get(handlers::get_link_page).put(handlers::save_link_page),
+        )
+        .route(
+            "/api/public/links/{slug}",
+            get(handlers::get_public_link_page),
+        )
+        .route(
             "/api/campaigns",
             get(handlers::list_campaigns).post(handlers::create_campaign),
         )

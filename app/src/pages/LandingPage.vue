@@ -23,7 +23,7 @@ const hubs: Hub[] = [
   { to: '/dashboard', name: 'landing.hubHome', tagline: 'landing.hubHomeTag', tabs: 'Overview · Ads · Top posts · Performance · Finance', access: 'computed' },
   { to: '/plan', name: 'landing.hubPlan', tagline: 'landing.hubPlanTag', tabs: 'Monthly · Calendar · Ideas', access: 'WRITE master' },
   { to: '/content', name: 'landing.hubContent', tagline: 'landing.hubContentTag', tabs: 'Studio · Feed preview · Hashtags', access: 'WRITE master' },
-  { to: '/promote', name: 'landing.hubPromote', tagline: 'landing.hubPromoteTag', tabs: 'Campaigns · Meta Ads', access: 'WRITE master' },
+  { to: '/promote', name: 'landing.hubPromote', tagline: 'landing.hubPromoteTag', tabs: 'Campaigns · Meta Ads · Link page', access: 'WRITE master' },
   { to: '/branding', name: 'landing.hubSettings', tagline: 'landing.hubSettingsTag', tabs: 'Brand · Members · Connections', access: 'owner' },
 ]
 

@@ -6,6 +6,7 @@ import type {
   Post, SetupConfig, Idea, HashtagGroup, Metric, Txn, Brand,
   PlatformConnection, PlatformId, User, WorkspaceSummary, WorkspaceMembers,
   Content, ContentRevision, ContentSummary, PublicContent, FontAsset, Campaign, LiveData, AdsView,
+  LinkPage, LinkPageInput,
 } from '@/mock/db'
 import type { BrandImageKind } from '@/core/images'
 import type {
@@ -33,6 +34,7 @@ import {
   FontAssetSchema,
   HashtagGroupSchema,
   IdeaSchema,
+  LinkPageSchema,
   MetricSchema,
   PlatformConnectionSchema,
   PostSchema,
@@ -331,6 +333,15 @@ export const updateCampaign = (id: string, patch: Partial<Campaign>): Promise<Ca
 export const deleteCampaign = (id: string): Promise<{ ok: boolean }> =>
   send(`/api/campaigns/${encodeURIComponent(id)}`, 'DELETE')
 
+export const getLinkPage = (): Promise<LinkPage> =>
+  req('/api/links', {}, { schema: LinkPageSchema })
+
+export const saveLinkPage = (input: LinkPageInput): Promise<LinkPage> =>
+  send('/api/links', 'PUT', input, { schema: LinkPageSchema })
+
+export const getPublicLinkPage = (slug: string): Promise<LinkPage> =>
+  req(`/api/public/links/${encodeURIComponent(slug)}`, {}, { schema: LinkPageSchema })
+
 export const listFonts = (): Promise<FontAsset[]> =>
   req('/api/brand/fonts', {}, { schema: z.array(FontAssetSchema) })
 
@@ -550,6 +561,7 @@ const _api: Api = {
   listTxns, addTxn,
   getBrand, saveBrand, listFonts, uploadFont, deleteFont, uploadBrandImage, deleteBrandImage,
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign,
+  getLinkPage, saveLinkPage, getPublicLinkPage,
   listPlatforms, getLive, getAds, syncAds, setAdsManage, setAdCampaignStatus, setAdCampaignBudget,
   duplicateAdCampaign, createAdBoost,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,

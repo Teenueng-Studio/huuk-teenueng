@@ -5,6 +5,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useHubTab } from '@/core/subnav'
 import CampaignsPage from '@/pages/CampaignsPage.vue'
 import AdsPage from '@/pages/AdsPage.vue'
+import LinksPage from '@/pages/LinksPage.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -48,6 +49,7 @@ watch(id, () => {
       embedded
       @update:id="id = $event"
     />
-    <AdsPage v-else />
+    <AdsPage v-else-if="tab === 'ads'" />
+    <LinksPage v-else />
   </div>
 </template>

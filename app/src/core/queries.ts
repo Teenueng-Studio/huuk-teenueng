@@ -21,6 +21,8 @@ export const qk = {
   txns: ['txns'] as const,
   brand: ['brand'] as const,
   fonts: ['brand', 'fonts'] as const,
+  linkPage: ['linkPage'] as const,
+  publicLinkPage: (slug: string) => ['publicLinkPage', slug] as const,
   campaigns: ['campaigns'] as const,
   platforms: ['platforms'] as const,
   live: ['live'] as const,
@@ -271,6 +273,30 @@ export function useAddTxn() {
 
 export function useBrand() {
   return useQuery({ queryKey: qk.brand, queryFn: api.getBrand })
+}
+
+export function useLinkPage() {
+  return useQuery({ queryKey: qk.linkPage, queryFn: api.getLinkPage })
+}
+
+export function useSaveLinkPage() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.saveLinkPage,
+    onSuccess: (page) => {
+      qc.setQueryData(qk.linkPage, page)
+      void qc.invalidateQueries({ queryKey: qk.publicLinkPage(page.slug) })
+    },
+  })
+}
+
+export function usePublicLinkPage(slug: MaybeRef<string>) {
+  const current = computed(() => toValue(slug))
+  return useQuery({
+    queryKey: computed(() => qk.publicLinkPage(current.value)),
+    queryFn: () => api.getPublicLinkPage(current.value),
+    enabled: computed(() => current.value.length > 0),
+  })
 }
 
 export function useCampaigns() {

@@ -31,6 +31,7 @@ export const HUB_TABS: Record<string, HubTab[]> = {
   '/promote': [
     { id: 'campaigns', label: 'Campaigns' },
     { id: 'ads', label: 'Meta Ads' },
+    { id: 'links', label: 'Link page' },
   ],
   '/branding': [
     { id: 'brand', label: 'Brand' },

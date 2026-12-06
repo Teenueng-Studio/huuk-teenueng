@@ -6,6 +6,7 @@ import type {
   PlatformConnection, PlatformId, User,
   Content, ContentKind, ContentRevision, ContentStatus, ContentSummary, PublicContent,
   FontAsset, Campaign, WorkspaceSummary, WorkspaceMembers, LiveData, AdsView,
+  LinkPage, LinkPageInput,
 } from '@/mock/db'
 import type { BrandImageKind } from '@/core/images'
 
@@ -233,6 +234,10 @@ export interface Api {
   createCampaign(patch: Partial<Campaign>): Promise<Campaign>
   updateCampaign(id: string, patch: Partial<Campaign>): Promise<Campaign>
   deleteCampaign(id: string): Promise<{ ok: boolean }>
+
+  getLinkPage(): Promise<LinkPage>
+  saveLinkPage(input: LinkPageInput): Promise<LinkPage>
+  getPublicLinkPage(slug: string): Promise<LinkPage>
 
   listFonts(): Promise<FontAsset[]>
   /** `data` is the base64 payload (no `data:` URL prefix). */

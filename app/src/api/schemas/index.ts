@@ -8,6 +8,7 @@ import type { ContentSummary } from '../types/ContentSummary'
 import type { FontAsset } from '../types/FontAsset'
 import type { HashtagGroup } from '../types/HashtagGroup'
 import type { Idea } from '../types/Idea'
+import type { LinkPage } from '@/mock/db'
 import type { Metric } from '../types/Metric'
 import type { PlatformConnection } from '../types/PlatformConnection'
 import type { Post } from '../types/Post'
@@ -210,6 +211,27 @@ export const CampaignSchema = z.object({
 })
 const _checkCampaign: AssertEqual<z.infer<typeof CampaignSchema>, Campaign> = true
 void _checkCampaign
+
+export const LinkPageSchema = z.object({
+  title: z.string(),
+  bio: z.string(),
+  slug: z.string(),
+  avatarUrl: z.string(),
+  theme: z.enum(['light', 'dark', 'accent']),
+  accent: z.string(),
+  published: z.boolean(),
+  links: z.array(
+    z.object({
+      id: z.string(),
+      label: z.string(),
+      url: z.string(),
+      enabled: z.boolean(),
+    }),
+  ),
+  updatedAt: z.string(),
+})
+const _checkLinkPage: AssertEqual<z.infer<typeof LinkPageSchema>, LinkPage> = true
+void _checkLinkPage
 
 export const ContentRevisionSchema = z.object({
   revision: z.number(),

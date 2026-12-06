@@ -7264,3 +7264,107 @@ async fn hashtag_groups_can_be_created_and_deleted() {
     let listed = body_json(get(app, "/api/tags").await).await;
     assert!(!listed.as_array().unwrap().iter().any(|g| g["id"] == id));
 }
+
+#[tokio::test]
+async fn link_page_saves_and_serves_only_enabled_links_publicly() {
+    let app = app(new_state());
+
+    let initial = get(app.clone(), "/api/links").await;
+    assert_eq!(initial.status(), StatusCode::OK);
+    let initial = body_json(initial).await;
+    assert_eq!(initial["slug"], "studio-channel");
+
+    let saved = send(
+        app.clone(),
+        "PUT",
+        "/api/links",
+        serde_json::json!({
+            "title": "Studio Links",
+            "bio": "Everything in one place.",
+            "slug": "Studio-Links",
+            "avatarUrl": "",
+            "theme": "dark",
+            "accent": "#e2603f",
+            "published": true,
+            "links": [
+                { "id": "a", "label": "Shop", "url": "https://example.com/shop", "enabled": true },
+                { "id": "b", "label": "Hidden", "url": "https://example.com/hidden", "enabled": false }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(saved.status(), StatusCode::OK);
+    let page = body_json(saved).await;
+    assert_eq!(page["slug"], "studio-links");
+    assert_eq!(page["theme"], "dark");
+
+    let public = get(app.clone(), "/api/public/links/studio-links").await;
+    assert_eq!(public.status(), StatusCode::OK);
+    let public = body_json(public).await;
+    assert_eq!(public["title"], "Studio Links");
+    assert_eq!(public["links"].as_array().unwrap().len(), 1);
+    assert_eq!(public["links"][0]["label"], "Shop");
+
+    // A draft page must disappear from the public route.
+    let unpublished = send(
+        app.clone(),
+        "PUT",
+        "/api/links",
+        serde_json::json!({
+            "title": "Studio Links",
+            "bio": "",
+            "slug": "studio-links",
+            "avatarUrl": "",
+            "theme": "light",
+            "accent": "#111111",
+            "published": false,
+            "links": []
+        }),
+    )
+    .await;
+    assert_eq!(unpublished.status(), StatusCode::OK);
+    let missing = get(app, "/api/public/links/studio-links").await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn link_page_rejects_script_urls_and_bad_slugs() {
+    let app = app(new_state());
+    let bad_url = send(
+        app.clone(),
+        "PUT",
+        "/api/links",
+        serde_json::json!({
+            "title": "Page",
+            "bio": "",
+            "slug": "safe-page",
+            "avatarUrl": "",
+            "theme": "light",
+            "accent": "#111111",
+            "published": true,
+            "links": [
+                { "id": "x", "label": "Bad", "url": "javascript:alert(1)", "enabled": true }
+            ]
+        }),
+    )
+    .await;
+    assert_eq!(bad_url.status(), StatusCode::BAD_REQUEST);
+
+    let bad_slug = send(
+        app,
+        "PUT",
+        "/api/links",
+        serde_json::json!({
+            "title": "Page",
+            "bio": "",
+            "slug": "Not A Slug",
+            "avatarUrl": "",
+            "theme": "light",
+            "accent": "#111111",
+            "published": true,
+            "links": []
+        }),
+    )
+    .await;
+    assert_eq!(bad_slug.status(), StatusCode::BAD_REQUEST);
+}
