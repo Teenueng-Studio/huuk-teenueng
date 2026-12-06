@@ -2,7 +2,7 @@ import { createApp } from 'vue'
 import './style.css'
 import App from './App.vue'
 import { VueQueryPlugin, QueryClient } from '@tanstack/vue-query'
-import { onSessionChange } from '@/core/session'
+import { currentUser, onSessionChange } from '@/core/session'
 import { rewriteDeepLink } from '@/core/deeplink'
 import { restoreBrandTheme } from '@/core/theme'
 
@@ -18,8 +18,13 @@ const queryClient = new QueryClient({
   },
 })
 
-// Never serve one account's cached data to the next session.
-onSessionChange(() => queryClient.clear())
+// Never serve one account's cached data to the next session. On sign-in,
+// invalidate in place: clearing/resetting drops the data the boot gates wait
+// for and can leave the app on an empty screen until a refetch finishes.
+onSessionChange(() => {
+  if (currentUser.value) void queryClient.invalidateQueries()
+  else queryClient.clear()
+})
 
 const app = createApp(App)
 app.config.errorHandler = (err, _instance, info) => {

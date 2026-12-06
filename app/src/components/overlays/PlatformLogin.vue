@@ -38,7 +38,7 @@ const handleInput = ref<HTMLInputElement | null>(null)
 
 const HANDLE_HINTS: Record<PlatformId, string> = {
   linkedin: '@company or https://linkedin.com/company/…',
-  threads: '@username or https://threads.net/@username',
+  threads: '@username or https://threads.com/@username',
   pinterest: '@username or https://pinterest.com/username',
   bluesky: 'handle.bsky.social or https://bsky.app/profile/…',
   youtube: '@yourchannel or https://youtube.com/@yourchannel',
@@ -194,7 +194,7 @@ async function onSync(): Promise<void> {
 
           <p v-if="!mayManage" class="plogin-note">{{ t('auth.noPerm') }}</p>
 
-        <!-- connected: account state + maintenance -->
+        <!-- connected: account state -->
         <template v-if="connected">
           <h3 class="plogin-title">{{ t('slogin.connected') }}</h3>
           <p v-if="conn?.hasToken === false" class="autherr" role="alert">

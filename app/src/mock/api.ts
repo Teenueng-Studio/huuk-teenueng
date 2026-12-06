@@ -1902,12 +1902,51 @@ export async function publishContentSocial(
   await wait(180)
   const c = content.find((x) => x.id === id)
   if (!c) throw new Error('content not found')
+  const platform = input.platform ?? 'facebook'
+  const message = (input.message ?? '').trim()
+    || (c.excerpt.trim() ? `${c.title}\n\n${c.excerpt}` : c.title)
+  const link = (input.link ?? '').trim()
+
+  if (platform === 'instagram') {
+    const meta = connections.find((x) => x.id === 'meta')
+    const ig = live.accounts.find((a) => a.platform === 'instagram')
+    if (!meta || meta.status !== 'connected' || !ig) {
+      throw new Error('connect a Meta Page with a linked Instagram account before publishing')
+    }
+    if (!c.heroImageUrl.trim()) {
+      throw new Error('Instagram publishing needs a public hero image on this content')
+    }
+    const caption = link ? `${message}\n\n${link}` : message
+    if (caption.length > 2200) throw new Error('caption is too long (max 2200 characters)')
+    const mediaId = `ig-${Date.now()}`
+    return {
+      platform: 'instagram',
+      externalId: mediaId,
+      url: `https://www.instagram.com/${ig.username.replace(/^@/, '')}/`,
+      publishedAt: nowIso(),
+    }
+  }
+
+  if (platform === 'threads') {
+    const threads = connections.find((x) => x.id === 'threads')
+    if (!threads || threads.status !== 'connected' || !threads.externalId) {
+      throw new Error('connect a Threads account before publishing')
+    }
+    const text = link ? `${message}\n\n${link}` : message
+    if (text.length > 500) throw new Error('threads text is too long (max 500 characters)')
+    const threadId = `threads-${Date.now()}`
+    return {
+      platform: 'threads',
+      externalId: threadId,
+      url: `https://www.threads.com/@studio/post/${threadId}`,
+      publishedAt: nowIso(),
+    }
+  }
+
   const meta = connections.find((x) => x.id === 'meta')
   if (!meta || meta.status !== 'connected' || !meta.externalId) {
     throw new Error('connect a Meta Page before publishing')
   }
-  const message = (input.message ?? '').trim()
-    || (c.excerpt.trim() ? `${c.title}\n\n${c.excerpt}` : c.title)
   if (message.length > 60000) throw new Error('message is too long (max 60000 characters)')
   const postId = `${meta.externalId}_${Date.now()}`
   return {

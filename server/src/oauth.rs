@@ -3,8 +3,8 @@
 //! The flow is production-shaped but credential-optional:
 //! - No client credentials in the environment → `mode: "mock"` (the wireframe simulation
 //!   keeps working, and the callback marks the platform connected locally).
-//! - Credentials present (`META_APP_ID`/`META_APP_SECRET`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`,
-//!   `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`) → `mode: "redirect"`: the frontend sends the
+//! - Credentials present (`META_APP_ID`/`META_APP_SECRET`, `THREADS_APP_ID`/`THREADS_APP_SECRET`,
+//!   `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`, `TIKTOK_CLIENT_KEY`/`TIKTOK_CLIENT_SECRET`) → `mode: "redirect"`: the frontend sends the
 //!   browser to the provider's hosted login, and the callback exchanges the code for a token,
 //!   resolves the account, and stores it on the connection.
 //!
@@ -62,6 +62,21 @@ fn state_cookie(state: &str) -> String {
 
 pub(crate) const GRAPH: &str = "https://graph.facebook.com/v26.0";
 
+/// Threads API base (includes the `/v1.0` version segment). Override only for
+/// staging/tests; the OAuth host is derived from it.
+pub(crate) fn threads_graph_base() -> String {
+    std::env::var("THREADS_GRAPH_BASE")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "https://graph.threads.com/v1.0".to_string())
+}
+
+fn threads_oauth_base() -> String {
+    let api = threads_graph_base();
+    api.strip_suffix("/v1.0").unwrap_or(&api).to_string()
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Provider {
     pub id: &'static str,
@@ -106,6 +121,18 @@ pub const PROVIDERS: &[Provider] = &[
         // `rerequest` re-shows the consent dialog on every retry so a Page
         // unticked in a previous attempt can be selected again.
         extra_auth_params: &[("auth_type", "rerequest")],
+    },
+    Provider {
+        // Threads uses its own App ID/secret and graph host, separate from the
+        // Facebook/Instagram app. Publishing is a two-step container flow.
+        id: "threads",
+        name: "Threads",
+        cred_key: "threads",
+        authorize_url: "https://threads.com/oauth/authorize",
+        token_url: "https://graph.threads.com/oauth/access_token",
+        scopes: &["threads_basic", "threads_content_publish"],
+        scope_sep: ",",
+        extra_auth_params: &[],
     },
     Provider {
         id: "youtube",
@@ -205,6 +232,7 @@ impl OauthSettings {
             ("google", "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
             ("github", "GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"),
             ("tiktok", "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET"),
+            ("threads", "THREADS_APP_ID", "THREADS_APP_SECRET"),
         ] {
             client_ids.insert(key.to_string(), env(id_var));
             client_secrets.insert(key.to_string(), env(secret_var));
@@ -336,6 +364,25 @@ pub async fn status(
     })))
 }
 
+/// Scopes sent to the provider. Instagram publishing is opt-in because an
+/// unapproved scope makes the whole Meta login fail; turn it on only after the
+/// app has `instagram_content_publish` approved.
+fn requested_scopes(p: &Provider) -> Vec<&'static str> {
+    let mut scopes: Vec<&'static str> = p.scopes.to_vec();
+    if p.id == "meta"
+        && std::env::var("META_INSTAGRAM_PUBLISH")
+            .map(|value| matches!(value.trim(), "1" | "true" | "yes" | "on"))
+            .unwrap_or(false)
+    {
+        scopes.push("instagram_content_publish");
+    }
+    scopes
+}
+
+fn oauth_scope(p: &Provider) -> String {
+    requested_scopes(p).join(p.scope_sep)
+}
+
 /// `GET /api/oauth/{platform}/start` — begins the flow (creates the CSRF `state`).
 /// Gated by `platforms.manage` when `authRequired` is on. The callback cannot be
 /// header-gated (it is a browser redirect) — it is protected by the single-use
@@ -378,7 +425,7 @@ pub async fn start(
         q.append_pair("client_id", &client_id);
         q.append_pair("redirect_uri", &redirect_uri);
         q.append_pair("response_type", "code");
-        q.append_pair("scope", &p.scopes.join(p.scope_sep));
+        q.append_pair("scope", &oauth_scope(p));
         q.append_pair("state", &state);
         for (k, v) in p.extra_auth_params {
             q.append_pair(k, v);
@@ -1261,7 +1308,7 @@ async fn exchange_code(
             ("redirect_uri", redirect_uri.as_str()),
             ("code", code),
         ],
-        "google" => vec![
+        "google" | "threads" => vec![
             ("client_id", client_id),
             ("client_secret", client_secret),
             ("redirect_uri", redirect_uri.as_str()),
@@ -1328,7 +1375,64 @@ async fn exchange_code(
             }
         }
     }
+    if p.cred_key == "threads" {
+        match exchange_threads_long_lived(oauth, &short).await {
+            Ok((long, long_expires)) => {
+                return Ok((long, long_expires.or(expires), String::new(), None))
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %redact_secrets(&error),
+                    "Threads long-lived token exchange failed; using the short-lived token"
+                );
+            }
+        }
+    }
     Ok((short, expires, refresh_token, refresh_expires))
+}
+
+/// Threads: swap the one-hour token for a 60-day token. Unlike Meta this is a
+/// GET with `grant_type=th_exchange_token`; failure falls back to the short
+/// token so a connect can still complete during provider hiccups.
+async fn exchange_threads_long_lived(
+    oauth: &OauthSettings,
+    short_token: &str,
+) -> Result<(String, Option<i64>), String> {
+    let base = threads_oauth_base();
+    let response = oauth
+        .http()
+        .get(format!("{base}/access_token"))
+        .query(&[("grant_type", "th_exchange_token")])
+        .query(&[(
+            "client_secret",
+            oauth
+                .client_secrets
+                .get("threads")
+                .map(String::as_str)
+                .unwrap_or_default(),
+        )])
+        .query(&[("access_token", short_token)])
+        .send()
+        .await
+        .map_err(|_| "Threads long-lived exchange failed".to_string())?;
+    let status = response.status();
+    let body: Value = response
+        .json()
+        .await
+        .map_err(|_| format!("Threads long-lived exchange failed (HTTP {status})"))?;
+    if body.get("error").is_some() {
+        return Err(format!(
+            "Threads long-lived exchange failed ({})",
+            provider_failure(status, &body, "unknown Threads error")
+        ));
+    }
+    let token = body
+        .get("access_token")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "Threads did not return a long-lived token".to_string())?
+        .to_string();
+    Ok((token, body.get("expires_in").and_then(Value::as_i64)))
 }
 
 /// Real expiry date for a token with `expires_in` seconds (Meta's long-lived
@@ -1353,7 +1457,10 @@ fn meta_page_account(p: &Provider, page: &Value) -> Option<Account> {
     Some(Account {
         handle: link,
         external_id: id.to_string(),
-        scopes: p.scopes.iter().map(|s| s.to_string()).collect(),
+        scopes: requested_scopes(p)
+            .into_iter()
+            .map(str::to_string)
+            .collect(),
         token_type: "long-lived".into(),
         expires_at: Some(crate::store::plus_days(60)),
     })
@@ -1404,6 +1511,53 @@ async fn fetch_accounts(
                 return Err("no Facebook page found for this account".into());
             }
             Ok(accounts)
+        }
+        "threads" => {
+            let response = oauth
+                .client
+                .get(format!("{}/me", threads_graph_base()))
+                .query(&[("fields", "id,username")])
+                .bearer_auth(access_token)
+                .send()
+                .await
+                .map_err(|_| "account request failed".to_string())?;
+            let status = response.status();
+            let body: Value = response
+                .json()
+                .await
+                .map_err(|_| format!("account response was not JSON (HTTP {status})"))?;
+            if let Some(error) = body.get("error") {
+                let message = error
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("unknown Threads error");
+                return Err(format!("account error: {}", redact_secrets(message)));
+            }
+            let id = body
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .ok_or("no Threads user id in response")?
+                .to_string();
+            let username = body
+                .get("username")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim()
+                .trim_start_matches('@')
+                .to_string();
+            Ok(vec![Account {
+                handle: if username.is_empty() {
+                    id.clone()
+                } else {
+                    format!("@{username}")
+                },
+                external_id: id,
+                scopes: p.scopes.iter().map(|s| s.to_string()).collect(),
+                token_type: "long-lived".into(),
+                expires_at: Some(crate::store::plus_days(60)),
+            }])
         }
         "youtube" => {
             let response = oauth
@@ -1537,6 +1691,24 @@ fn apply_account(store: &mut Store, workspace_id: &str, p: &Provider, account: A
         if different_account {
             workspace.ads_manage = false;
         }
+        // Threads (and any future provider) may not have a seeded slot; add it
+        // on first connect so `list_platforms` and disconnect can see it.
+        if !workspace.connections.iter().any(|c| c.id == p.id) {
+            workspace
+                .connections
+                .push(crate::model::PlatformConnection {
+                    id: p.id.into(),
+                    status: "disconnected".into(),
+                    handle: String::new(),
+                    external_id: String::new(),
+                    scopes: vec![],
+                    token_type: "—".into(),
+                    expires_at: None,
+                    last_sync: None,
+                    media_count: 0,
+                    note: String::new(),
+                });
+        }
         if let Some(c) = workspace.connections.iter_mut().find(|c| c.id == p.id) {
             c.status = "connected".into();
             c.handle = account.handle;
@@ -1604,6 +1776,15 @@ mod tests {
             let _ = axum::serve(listener, app).await;
         });
         format!("http://{addr}")
+    }
+
+    #[test]
+    fn threads_provider_uses_its_own_app_and_publish_scope() {
+        let p = provider("threads").unwrap();
+        assert_eq!(p.cred_key, "threads");
+        assert_eq!(p.authorize_url, "https://threads.com/oauth/authorize");
+        assert!(p.scopes.contains(&"threads_basic"));
+        assert!(p.scopes.contains(&"threads_content_publish"));
     }
 
     #[tokio::test]

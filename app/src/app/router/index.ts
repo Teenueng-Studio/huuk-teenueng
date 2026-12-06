@@ -67,9 +67,10 @@ const routes: RouteRecordRaw[] = [
   { path: '/setup', redirect: (to) => ({ path: '/', query: to.query }) },
   ...screens.map((s) => ({ path: s.path, component: s.component })),
   ...legacy,
-  // SaaS onboarding: login, signup and packages (no app shell).
+  // Local sign-in/registration (LoginPage redirects to OIDC in production).
   { path: '/login', component: LoginPage, meta: { public: true } },
   { path: '/register', component: RegisterPage, meta: { public: true } },
+  // Public packages page (no app shell).
   { path: '/plans', component: PlansPage, meta: { public: true } },
   // First-run workspace creation (App.vue renders it full-screen while the
   // signed-in account has no workspace yet).

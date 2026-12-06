@@ -2995,6 +2995,39 @@ async fn oauth_redirect_mode_builds_authorize_url_when_configured() {
 }
 
 #[tokio::test]
+async fn threads_oauth_redirect_mode_builds_the_threads_authorize_url() {
+    let state = new_state();
+    {
+        let mut store = state.write().await;
+        store
+            .oauth
+            .set_credentials("threads", "threads-app-id", "threads-secret");
+    }
+    let app = app(state);
+
+    let status = body_json(get(app.clone(), "/api/oauth/threads").await).await;
+    assert_eq!(status["mode"], "redirect");
+    assert_eq!(status["authorizeHost"], "threads.com");
+
+    let start = body_json(get(app, "/api/oauth/threads/start").await).await;
+    let url = start["url"].as_str().unwrap();
+    assert!(
+        url.starts_with("https://threads.com/oauth/authorize?"),
+        "{url}"
+    );
+    assert!(url.contains("client_id=threads-app-id"), "{url}");
+    assert!(
+        url.contains(
+            "redirect_uri=http%3A%2F%2Flocalhost%3A8787%2Fapi%2Foauth%2Fthreads%2Fcallback"
+        ),
+        "{url}"
+    );
+    assert!(url.contains("scope=threads_basic"), "{url}");
+    assert!(url.contains("threads_content_publish"), "{url}");
+    assert!(!url.contains("threads-secret"), "{url}");
+}
+
+#[tokio::test]
 async fn google_login_status_and_start_when_configured() {
     let state = new_state();
     {

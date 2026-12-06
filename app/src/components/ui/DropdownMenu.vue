@@ -19,7 +19,7 @@ function pick(item: MenuItem): void {
 <template>
   <div ref="root" class="relative inline-flex">
     <button type="button" class="w-auto inline-flex items-center cursor-pointer bg-transparent border-0 p-0" :aria-haspopup="true" :aria-expanded="open" @click="open = !open"><slot name="trigger" /></button>
-    <div v-if="open && items.length" class="absolute z-[60] top-[calc(100%+6px)] min-w-[190px] bg-surface border border-line rounded-none p-1.5 shadow-none flex flex-col" :class="align === 'end' ? 'right-0' : 'left-0'" role="menu">
+    <div v-if="open && items.length" class="absolute z-[60] top-[calc(100%+6px)] min-w-[190px] bg-surface border border-line rounded-none p-1.5 shadow-md flex flex-col" :class="align === 'end' ? 'right-0' : 'left-0'" role="menu">
       <template v-for="item in items" :key="item.id">
         <div v-if="item.separatorBefore" class="h-px bg-line my-1" role="separator" />
         <button

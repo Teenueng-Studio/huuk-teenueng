@@ -12,6 +12,9 @@ const ALLOWED_OAUTH_HOSTS = [
   'www.facebook.com',
   'accounts.google.com',
   'www.tiktok.com',
+  'threads.com',
+  'www.threads.com',
+
 ]
 
 export function safeAuthorizeUrl(raw: string): string | null {

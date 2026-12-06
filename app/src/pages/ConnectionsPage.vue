@@ -30,6 +30,23 @@ const confirmDisconnectId = ref<PlatformId | null>(null)
 const actionError = ref('')
 
 function connectionOf(id: PlatformId) {
+  if (id === 'instagram') {
+    // Instagram is not a separate OAuth app: it is the business account linked
+    // to the connected Facebook Page. Surface it as connected when the live
+    // mirror has resolved that account.
+    const meta = connections.value?.find((c) => c.id === 'meta')
+    const ig = live.value?.accounts?.find((a) => a.platform === 'instagram')
+    if (meta?.status === 'connected' && ig) {
+      const username = (ig.username ?? '').replace(/^@/, '')
+      return {
+        ...meta,
+        id: 'instagram' as const,
+        status: 'connected',
+        handle: username ? `https://www.instagram.com/${username}` : meta.handle,
+        externalId: ig.id ?? meta.externalId,
+      }
+    }
+  }
   return connections.value?.find((c) => c.id === id) ?? null
 }
 
@@ -78,7 +95,7 @@ const DESCRIPTIONS: Record<PlatformId, string> = {
   youtube: 'Track channel views, subscribers, and analyze video reach and retention.',
   x: 'Post updates, media threads, and track real-time audience engagement.',
   google_business: 'Manage business location profiles, customer reviews, and updates.',
-  instagram: 'Publish reels, stories, photos, and analyze audience insights.',
+  instagram: 'Publish through your linked Meta Page and analyze audience insights.',
   substack: 'Distribute newsletters, podcasts, and notes to your subscriber audience.',
   mastodon: 'Federated publishing across decentralized Fediverse communities.',
   tiktok: 'Schedule short-form videos and measure trends, engagement, and growth.',
@@ -98,6 +115,11 @@ async function handleDisconnect(id: PlatformId): Promise<void> {
   } catch (e) {
     actionError.value = e instanceof Error ? e.message : String(e)
   }
+}
+
+function openLogin(id: PlatformId): void {
+  // Instagram is authorized through the Page's Meta login.
+  loginFor.value = id === 'instagram' ? 'meta' : id
 }
 
 function onToggleActive(id: PlatformId, event: Event): void {
@@ -237,7 +259,7 @@ function onToggleActive(id: PlatformId, event: Event): void {
               :disabled="!canManage"
               :title="canManage ? 'Manage connection settings' : t('auth.noPerm')"
               :aria-label="`Manage ${p.name}`"
-              @click="loginFor = p.id"
+              @click="openLogin(p.id)"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="flex-none" aria-hidden="true">
                 <circle cx="12" cy="12" r="3" />
@@ -246,6 +268,7 @@ function onToggleActive(id: PlatformId, event: Event): void {
               <span>{{ t('social.manageShort') }}</span>
             </button>
             <button
+              v-if="p.id !== 'instagram'"
               type="button"
               class="btn btn-danger text-xs py-1.5 px-3 flex-1 inline-flex items-center justify-center gap-1.5"
               :class="{ 'font-bold ring-2 ring-danger': confirmDisconnectId === p.id }"
@@ -260,6 +283,9 @@ function onToggleActive(id: PlatformId, event: Event): void {
               </svg>
               <span>{{ confirmDisconnectId === p.id ? 'Confirm?' : 'Disconnect' }}</span>
             </button>
+            <p v-if="p.id === 'instagram'" class="m-0 text-2xs text-muted leading-snug">
+              Managed through your Meta Page connection.
+            </p>
           </template>
           <template v-else>
             <button
@@ -267,7 +293,7 @@ function onToggleActive(id: PlatformId, event: Event): void {
               class="btn btn-primary text-xs py-2 w-full inline-flex items-center justify-center gap-1.5"
               :disabled="!canManage"
               :title="canManage ? '' : t('auth.noPerm')"
-              @click="loginFor = p.id"
+              @click="openLogin(p.id)"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />

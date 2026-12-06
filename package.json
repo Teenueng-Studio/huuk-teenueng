@@ -11,6 +11,8 @@
     "app": "bash ops/scripts/dev.sh --mock",
     "app:host": "cd app && bun run dev -- --host",
     "server": "cargo run --manifest-path server/Cargo.toml",
+    "seed:thont": "bun ops/scripts/seed-thont.mjs seed --reset",
+    "enrich:thont": "bun ops/scripts/seed-thont.mjs enrich",
     "test": "cargo test --manifest-path server/Cargo.toml && (cd app && bun run test)",
     "build": "cargo build --release --manifest-path server/Cargo.toml && (cd app && bun run build)",
     "dev:local": "bash ops/scripts/dev.sh --db"

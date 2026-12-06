@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useQueryClient } from '@tanstack/vue-query'
 import AppShell from '@/components/layout/AppShell.vue'
 import ErrorBoundary from '@/components/ui/ErrorBoundary.vue'
 import ScreensDeck from '@/components/layout/ScreensDeck.vue'
 import LoginPage from '@/pages/LoginPage.vue'
+import OnboardingPage from '@/pages/OnboardingPage.vue'
 import WorkspaceSetupPage from '@/pages/WorkspaceSetupPage.vue'
 import { restore } from '@/core/auth'
 import { rememberLoginRedirect } from '@/core/login-redirect'
-import { useBrand, useBrandFonts, usePermission, useSetup, useWorkspaces } from '@/core/queries'
+import { invalidateWorkspaceData, useBrand, useBrandFonts, usePermission, useSetup, useWorkspaces } from '@/core/queries'
 import { applyBrandTheme, persistBrandTheme } from '@/core/theme'
+import { activeWorkspaceId, setActiveWorkspace } from '@/core/workspace'
 import { t } from '@/core/i18n'
 
 const route = useRoute()
@@ -29,20 +32,35 @@ const {
   refetch: refetchWorkspaces,
 } = useWorkspaces()
 
-// A query that raced the anonymous boot must be replayed as soon as a
-// session exists; this is what makes post-signup workspace onboarding land
-// on the create-workspace screen instead of an empty app shell.
+const queryClient = useQueryClient()
 watch(
-  isLoggedIn,
-  (loggedIn) => {
-    if (loggedIn) void refetchWorkspaces()
+  [workspaces, isLoggedIn],
+  ([list, loggedIn]) => {
+    if (!loggedIn || !Array.isArray(list) || list.length === 0) return
+    if (!activeWorkspaceId.value || !list.some((workspace) => workspace.id === activeWorkspaceId.value)) {
+      setActiveWorkspace(list[0].id)
+      invalidateWorkspaceData(queryClient)
+    }
   },
   { immediate: true },
 )
 
 // The brand's palette/fonts (CI) theme the whole site — public data.
-const { data: brand } = useBrand()
+const { data: brand, isPending: brandPending, isError: brandError, refetch: refetchBrand } = useBrand()
 const { data: fontAssets } = useBrandFonts()
+
+// A query that raced the anonymous boot must be replayed after the session
+// is established (the query cache resets on sign-in). This is what makes the
+// post-signup workspace/brand onboarding load instead of sitting empty.
+watch(
+  isLoggedIn,
+  (loggedIn) => {
+    if (!loggedIn) return
+    void refetchWorkspaces()
+    void refetchBrand()
+  },
+  { immediate: true },
+)
 watch([brand, fontAssets], () => {
   applyBrandTheme(brand.value, fontAssets.value ?? [])
   // Remember it for the next boot — but never persist the pending state
@@ -54,8 +72,7 @@ watch([brand, fontAssets], () => {
 onMounted(async () => {
   await restore().catch(() => undefined)
   restored.value = true
-  // Establishing the session clears the query cache, which can strand the
-  // boot-critical setup query; replay it so boot never waits forever.
+  // The session reset can strand the public setup query; replay it if needed.
   if (setup.value === undefined) void refetchSetup()
 })
 
@@ -64,12 +81,23 @@ const ready = computed(() => restored.value && !setupPending.value)
 // The planner is a signed-in product: every non-public route redirects to
 // /login until a session exists (the API still enforces its own auth).
 const showLogin = computed(() => ready.value && !isLoggedIn.value)
+const authError = computed(() => typeof route.query.auth_error === 'string' ? route.query.auth_error : '')
 watch(
-  () => showLogin.value && !route.meta.public && route.path !== '/login',
+  () => showLogin.value && !route.meta.public && route.path !== '/login' && !authError.value,
   (shouldRedirect) => {
     if (!shouldRedirect) return
+    // In production the product has no intermediate login screen: an
+    // unauthenticated visit goes straight to Teenueng Auth/Zitadel. The
+    // break-glass `?local=1` link keeps the local form reachable.
+    if (import.meta.env.PROD && route.query.local !== '1') {
+      window.location.replace('/api/auth/oidc/start')
+      return
+    }
     rememberLoginRedirect(route.fullPath)
-    void router.replace('/login')
+    void router.replace({
+      path: '/login',
+      query: route.query.local === '1' ? { local: '1' } : {},
+    })
   },
   { immediate: true },
 )
@@ -97,14 +125,71 @@ const showWorkspaceSetup = computed(
     workspacesLoaded.value &&
     (workspaces.value?.length ?? 0) === 0,
 )
+const brandGatePending = computed(
+  () =>
+    ready.value &&
+    !route.meta.public &&
+    isLoggedIn.value &&
+    workspacesLoaded.value &&
+    (workspaces.value?.length ?? 0) > 0 &&
+    brandPending.value,
+)
+const brandGateError = computed(
+  () =>
+    ready.value &&
+    !route.meta.public &&
+    isLoggedIn.value &&
+    workspacesLoaded.value &&
+    (workspaces.value?.length ?? 0) > 0 &&
+    brandError.value &&
+    !brandPending.value,
+)
+const brandSetupComplete = computed(() => {
+  const b = brand.value
+  if (!b) return false
+  return Boolean(
+    b.channel.trim() &&
+    b.voice.trim() &&
+    b.fonts.some((font) => font.trim()) &&
+    b.palette.some((color) => color.trim()),
+  )
+})
+const needsBrandSetup = computed(
+  () =>
+    ready.value &&
+    !route.meta.public &&
+    isLoggedIn.value &&
+    workspacesLoaded.value &&
+    (workspaces.value?.length ?? 0) > 0 &&
+    brand.value !== undefined &&
+    !brandSetupComplete.value &&
+    !(route.path === '/branding' && route.query.onboarding === '1'),
+)
+const showBrandOnboarding = computed(
+  () => needsBrandSetup.value || (route.path === '/branding' && route.query.onboarding === '1'),
+)
+watch(
+  needsBrandSetup,
+  (needed) => {
+    if (needed) void router.replace({ path: '/branding', query: { tab: 'brand', onboarding: '1' } })
+  },
+  { immediate: true },
+)
 </script>
 
 <template>
   <!-- Public content delivery renders without the planner shell. -->
-  <RouterView v-if="route.meta.public" />
+  <RouterView v-if="route.meta.public && route.path !== '/login'" />
   <!-- Production gate: nothing to do before signing in. -->
+  <div v-if="showLogin && authError" class="min-h-screen grid place-items-center p-6 bg-wash">
+    <div class="card p-6 max-w-sm w-full text-center grid gap-3">
+      <p class="font-semibold text-ink m-0">Teenueng sign-in failed</p>
+      <p class="text-sm text-muted m-0">Please try again with your Teenueng/Google account.</p>
+      <a class="btn btn-primary justify-self-center" href="/api/auth/oidc/start">Try again</a>
+    </div>
+  </div>
   <LoginPage v-else-if="showLogin" />
-  <!-- Session restore / workspace lookup: render nothing (no loading page). -->
+  <!-- Session restore / workspace lookup: no intermediate loading page. -->
   <div v-else-if="!ready || workspaceGatePending" aria-hidden="true"></div>
   <!-- Workspace lookup failed: give the user a retry instead of an empty shell. -->
   <div v-else-if="workspaceGateError" class="min-h-screen grid place-items-center p-6 bg-wash">
@@ -115,8 +200,19 @@ const showWorkspaceSetup = computed(
       </button>
     </div>
   </div>
+  <!-- Brand lookup failed: retry instead of falling through to the app shell. -->
+  <div v-else-if="brandGateError" class="min-h-screen grid place-items-center p-6 bg-wash">
+    <div class="card p-6 max-w-sm w-full text-center grid gap-3">
+      <p class="font-semibold text-ink m-0">Could not load your workspace brand.</p>
+      <button type="button" class="btn w-auto justify-self-center" @click="refetchBrand()">
+        {{ t('common.tryAgain') }}
+      </button>
+    </div>
+  </div>
   <!-- First run: a signed-in account without a workspace creates one first. -->
   <WorkspaceSetupPage v-else-if="showWorkspaceSetup" />
+  <OnboardingPage v-else-if="showBrandOnboarding" />
+  <div v-else-if="brandGatePending" aria-hidden="true"></div>
   <AppShell v-else>
     <ErrorBoundary>
       <!-- Standalone pages (Content Studio) skip the card deck. -->

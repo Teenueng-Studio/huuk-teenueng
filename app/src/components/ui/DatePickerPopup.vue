@@ -96,7 +96,7 @@ function clear(): void {
   </button>
   <Teleport to="body">
   <div v-if="open" class="backdrop fixed inset-0 z-50 flex justify-center items-center p-4 bg-backdrop backdrop-blur-[4px]" @click.self="close">
-    <div class="dp-modal w-full max-w-[340px] bg-surface border border-line rounded-none shadow-none p-5.5" role="dialog" aria-modal="true" :aria-label="title ?? t('campaign.pickDate')">
+    <div class="dp-modal w-full max-w-[340px] bg-surface border border-line rounded-none shadow-md p-5.5" role="dialog" aria-modal="true" :aria-label="title ?? t('campaign.pickDate')">
       <div class="dp-head flex justify-between items-center gap-2">
         <button type="button" class="dp-nav w-auto flex-none font-sans uppercase tracking-[0.08em] rounded-full px-5.5 py-3 text-[15px] font-semibold border-[1.5px] border-ink bg-transparent text-ink cursor-pointer shadow-none hover:bg-ink hover:text-white hover:border-ink active:transform-none disabled:opacity-50 disabled:cursor-default leading-[1.2]" aria-label="Previous month" @click="step(-1)">‹</button>
         <strong class="text-base">{{ monthName(viewM) }} {{ viewY }}</strong>

@@ -208,7 +208,7 @@ watch(
     <header class="topbar" :class="{ open: navOpen }">
       <div class="brand">
         <RouterLink to="/" class="brand-home">
-          <img class="brand-logo" src="/huuk-logo.svg" alt="Huuk by teenueng" />
+          <img class="brand-logo" src="/huuk-wordmark.svg" alt="Huuk by teenueng" />
         </RouterLink>
       </div>
       <MainNavPicker :links="navLinks" :expanded="navOpen" @toggle="navOpen = !navOpen" />

@@ -9,6 +9,7 @@ const props = withDefaults(
     placeholder?: string
     disabled?: boolean
     size?: 'sm' | 'md'
+    id?: string
   }>(),
   { options: () => [], placeholder: 'Select…', size: 'md' },
 )
@@ -21,6 +22,7 @@ const current = computed(() => props.options.find((o) => o.value === model.value
 <template>
   <div ref="root" class="relative w-full">
     <button
+      :id="id"
       type="button"
       class="flex items-center justify-between gap-2.5 w-full bg-surface border border-line text-ink font-sans cursor-pointer text-left transition-colors rounded-none focus-visible:outline-none focus-visible:border-ink disabled:opacity-50 disabled:cursor-not-allowed"
       :class="size === 'sm' ? 'px-2.5 py-1.5 text-[15.6px]' : 'px-3 py-[9px] text-sm'"

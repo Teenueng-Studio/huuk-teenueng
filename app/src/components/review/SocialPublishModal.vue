@@ -1,25 +1,70 @@
 <script setup lang="ts">
-// Publish the current content to the workspace's connected Facebook Page.
-// This is a Meta MVP: Instagram/TikTok/YouTube need separate drivers.
-import { ref, watch } from 'vue'
+// Publish the current content to a connected social channel.
+// Facebook and Instagram share the Meta Page connection; Threads has its own
+// OAuth connection. Instagram posts the content's public hero image.
+import { computed, ref, watch } from 'vue'
 import api from '@/api'
 import { t } from '@/core/i18n'
+import { useLive, usePlatforms } from '@/core/queries'
 import Dialog from '@/components/overlays/Dialog.vue'
 import type { SocialPublishResult } from '@/api/contract'
+
+type Destination = 'facebook' | 'instagram' | 'threads'
 
 const open = defineModel<boolean>({ default: false })
 const props = defineProps<{ contentId: string; title: string; excerpt?: string }>()
 
+const { data: platforms } = usePlatforms()
+const { data: live } = useLive()
+
+const destinations = computed<Destination[]>(() => {
+  const meta = platforms.value?.find(
+    (platform) => platform.id === 'meta' && platform.status === 'connected' && platform.hasToken !== false,
+  )
+  const threads = platforms.value?.find(
+    (platform) => platform.id === 'threads' && platform.status === 'connected' && platform.hasToken !== false,
+  )
+  const list: Destination[] = []
+  if (meta) list.push('facebook')
+  if (meta && live.value?.accounts?.some((account) => account.platform === 'instagram' && account.username)) {
+    list.push('instagram')
+  }
+  if (threads) list.push('threads')
+  return list
+})
+
+const platform = ref<Destination>('facebook')
 const message = ref('')
 const link = ref('')
 const busy = ref(false)
 const error = ref('')
 const result = ref<SocialPublishResult | null>(null)
 
+const destinationName = computed(() => {
+  if (platform.value === 'instagram') return t('social.instagram')
+  if (platform.value === 'threads') return t('social.threads')
+  return t('social.facebook')
+})
+
+const maxLength = computed(() => {
+  if (platform.value === 'threads') return 500
+  if (platform.value === 'instagram') return 2200
+  return 60000
+})
+
+const hint = computed(() => {
+  if (platform.value === 'instagram') return t('social.instagramHint')
+  if (platform.value === 'threads') return t('social.threadsHint')
+  return t('social.publishHint')
+})
+
 function reset(): void {
   const fallback = props.excerpt?.trim()
     ? `${props.title}\n\n${props.excerpt.trim()}`
     : props.title
+  platform.value = destinations.value.includes(platform.value)
+    ? platform.value
+    : (destinations.value[0] ?? 'facebook')
   message.value = fallback
   link.value = ''
   busy.value = false
@@ -31,14 +76,18 @@ watch(open, (isOpen) => {
   if (isOpen) reset()
 })
 
+watch(destinations, (list) => {
+  if (!list.includes(platform.value)) platform.value = list[0] ?? 'facebook'
+})
+
 async function publish(): Promise<void> {
-  if (busy.value) return
+  if (busy.value || !destinationName.value) return
   busy.value = true
   error.value = ''
   result.value = null
   try {
     result.value = await api.publishContentSocial(props.contentId, {
-      platform: 'facebook',
+      platform: platform.value,
       message: message.value.trim() || undefined,
       link: link.value.trim() || undefined,
     })
@@ -53,7 +102,24 @@ async function publish(): Promise<void> {
 <template>
   <Dialog v-model="open" :title="t('social.publishTitle')">
     <div class="grid gap-3.5">
-      <p class="m-0 text-sm text-muted">{{ t('social.publishHint') }}</p>
+      <p class="m-0 text-sm text-muted">{{ hint }}</p>
+      <label class="grid gap-1 text-sm font-semibold" for="social-platform">
+        {{ t('social.destination') }}
+      </label>
+      <select
+        id="social-platform"
+        v-model="platform"
+        class="field"
+        :disabled="busy || Boolean(result) || destinations.length < 2"
+        data-testid="social-platform"
+      >
+        <option v-for="destination in destinations" :key="destination" :value="destination">
+          {{ destination === 'facebook' ? t('social.facebook') : destination === 'instagram' ? t('social.instagram') : t('social.threads') }}
+        </option>
+      </select>
+      <p v-if="!destinations.length" class="m-0 text-sm text-danger" role="alert">
+        {{ t('social.noDestination') }}
+      </p>
       <label class="grid gap-1 text-sm font-semibold" for="social-message">
         {{ t('social.message') }}
       </label>
@@ -62,7 +128,7 @@ async function publish(): Promise<void> {
         v-model="message"
         class="field"
         rows="6"
-        maxlength="60000"
+        :maxlength="maxLength"
         :disabled="busy || Boolean(result)"
         data-testid="social-message"
       />
@@ -80,7 +146,7 @@ async function publish(): Promise<void> {
       />
       <p v-if="error" class="m-0 text-sm text-danger" role="alert">{{ error }}</p>
       <div v-if="result" class="grid gap-1.5 border border-accent-line rounded-card bg-accent-wash/40 p-3.5" data-testid="social-result">
-        <strong class="text-sm">{{ t('social.published') }}</strong>
+        <strong class="text-sm">{{ t('social.published') }} · {{ destinationName }}</strong>
         <a :href="result.url" target="_blank" rel="noopener" class="text-sm break-all">{{ result.url }}</a>
       </div>
       <div class="flex justify-end gap-2">
@@ -88,7 +154,7 @@ async function publish(): Promise<void> {
         <button
           type="button"
           class="btn btn-primary w-auto"
-          :disabled="busy || Boolean(result) || !message.trim()"
+          :disabled="busy || Boolean(result) || !message.trim() || !destinations.length"
           data-testid="social-publish"
           @click="publish"
         >{{ busy ? t('social.publishing') : t('social.publish') }}</button>

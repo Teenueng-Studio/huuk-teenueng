@@ -78,6 +78,7 @@ function startDrag(e: PointerEvent): void {
 }
 
 const canRegister = computed(() => setup.value?.allowRegistration ?? false)
+const showLocal = computed(() => !import.meta.env.PROD || route.query.local === '1')
 const OAUTH_ERRORS: Record<string, string> = {
   google_not_configured: 'auth.googleNotConfigured',
   google_email_unverified: 'auth.googleEmailUnverified',
@@ -87,6 +88,9 @@ const OAUTH_ERRORS: Record<string, string> = {
   registration_full: 'auth.registrationFull',
   google_failed: 'auth.googleFailed',
   github_failed: 'auth.githubFailed',
+  teueneng_failed: 'auth.oidcFailed',
+  teueneng_not_configured: 'auth.oidcNotConfigured',
+  teueneng_email_unverified: 'auth.googleEmailUnverified',
 }
 const oauthError = computed(() => {
   const code = typeof route.query.error === 'string' ? route.query.error : ''
@@ -94,6 +98,10 @@ const oauthError = computed(() => {
 })
 
 onMounted(() => {
+  if (import.meta.env.PROD && !route.query.local && !route.query.error) {
+    window.location.replace('/api/auth/oidc/start')
+    return
+  }
   try {
     const saved = localStorage.getItem(REMEMBER_KEY)
     if (saved) {
@@ -186,9 +194,17 @@ async function submit(): Promise<void> {
       </button>
       <div class="lp-form">
         <h1>{{ t('auth.login') }}</h1>
-        <p class="lp-sub">{{ t('auth.loginSubtitle') }}</p>
+        <p class="lp-sub">{{ showLocal ? t('auth.loginSubtitle') : 'Sign in with your Teenueng account' }}</p>
         <p v-if="oauthError" class="autherr" role="alert">{{ oauthError }}</p>
-        <form ref="form" novalidate @submit.prevent="submit">
+        <div v-if="!showLocal" class="sso-only">
+          <a class="btn btn-primary lp-submit inline-flex items-center justify-center" href="/api/auth/oidc/start">
+            Continue with Teenueng
+          </a>
+          <p class="lp-field-hint" role="status">
+            Sign in with your Teenueng account — Google or Teenueng password.
+          </p>
+        </div>
+        <form v-if="showLocal" ref="form" novalidate @submit.prevent="submit">
           <label class="lbl" for="lp-email">{{ t('auth.loginIdentifier') }}</label>
           <input id="lp-email" v-model="email" class="field" type="text" autocomplete="username"
             :aria-invalid="identifierError ? 'true' : undefined"
@@ -219,8 +235,8 @@ async function submit(): Promise<void> {
             {{ t('auth.forgotPasswordHelp') }}
           </p>
         </form>
-        <OAuthButtons />
-        <p v-if="canRegister" class="lp-foot">
+        <OAuthButtons v-if="showLocal" />
+        <p v-if="showLocal && canRegister" class="lp-foot">
           <span>{{ t('auth.notMember') }}</span>
           <button type="button" class="lp-link" @click="router.push('/register')">
             {{ t('auth.register') }}
@@ -250,4 +266,5 @@ async function submit(): Promise<void> {
   font-weight: 650;
   line-height: 1.4;
 }
+.sso-only .lp-field-hint { margin: 12px 0 0; text-align: center; }
 </style>

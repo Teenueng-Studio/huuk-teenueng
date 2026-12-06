@@ -10,6 +10,7 @@ describe('safeAuthorizeUrl', () => {
       'accounts.google.com',
     )
     expect(safeAuthorizeUrl('https://www.tiktok.com/v2/auth/authorize/')).toContain('tiktok.com')
+    expect(safeAuthorizeUrl('https://threads.com/oauth/authorize?client_id=1')).toContain('threads.com')
   })
 
   it('rejects other hosts, plain http, and non-URLs', () => {

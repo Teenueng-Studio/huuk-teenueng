@@ -51,6 +51,15 @@ LAN_IP="$(ip route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if 
 LAN_IP="${LAN_IP:-$(hostname -I 2>/dev/null | awk '{print $1}')}"
 LAN_IP="${LAN_IP:-localhost}"
 
+# The seeded demo account (data/.thont-seed-manifest.json) needs sessions to
+# scope workspaces per account; demo mode alone would show every workspace.
+AUTH_REQUIRED_WAS_SET=0
+[[ -n "${AUTH_REQUIRED:-}" ]] && AUTH_REQUIRED_WAS_SET=1
+AUTH_REQUIRED="${AUTH_REQUIRED:-0}"
+if [[ "$AUTH_REQUIRED_WAS_SET" == "0" && -f "$ROOT/data/.thont-seed-manifest.json" ]]; then
+  AUTH_REQUIRED=1
+fi
+
 SRV_PID=""
 APP_PID=""
 FRONTEND_REUSE=0
@@ -227,10 +236,10 @@ if [[ "$MODE" != "mock" ]]; then
     # Demo seed: known accounts + open registration. Secure cookies are off
     # because development is plain HTTP (including LAN IPs on a phone).
     if [[ -n "${DATABASE_URL:-}" ]]; then
-      DATABASE_URL="$DATABASE_URL" PORT="$PORT" BIND_ADDR="$BIND" DEMO_MODE=1 COOKIE_SECURE=0 \
+      DATABASE_URL="$DATABASE_URL" PORT="$PORT" BIND_ADDR="$BIND" DEMO_MODE=1 COOKIE_SECURE=0 AUTH_REQUIRED="$AUTH_REQUIRED" \
         "$ROOT/server/target/debug/content-planner-server" &
     else
-      PORT="$PORT" BIND_ADDR="$BIND" DEMO_MODE=1 COOKIE_SECURE=0 \
+      PORT="$PORT" BIND_ADDR="$BIND" DEMO_MODE=1 COOKIE_SECURE=0 AUTH_REQUIRED="$AUTH_REQUIRED" \
         "$ROOT/server/target/debug/content-planner-server" &
     fi
     SRV_PID=$!

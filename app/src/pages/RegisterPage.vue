@@ -75,6 +75,10 @@ function startDrag(e: PointerEvent): void {
 const canRegister = computed(() => setup.value?.allowRegistration ?? false)
 
 onMounted(() => {
+  if (import.meta.env.PROD) {
+    window.location.replace('/api/auth/oidc/start')
+    return
+  }
   form.value?.querySelector('input')?.focus()
 })
 

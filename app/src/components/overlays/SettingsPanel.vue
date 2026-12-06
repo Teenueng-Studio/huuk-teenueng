@@ -5,7 +5,7 @@ import {
   useAddRole, useRemoveRole, usePermission, useAccounts, useDeleteAccount,
   useCreateAccount, useResetAccountPassword,
 } from '@/core/queries'
-import { currentUser } from '@/core/auth'
+import { currentUser, globalLogout } from '@/core/auth'
 import { t } from '@/core/i18n'
 import type { OptionList } from '@/api/contract'
 import { PERMISSIONS } from '@/mock/db'
@@ -28,6 +28,10 @@ const { can, authRequired } = usePermission()
 
 const canSetup = computed(() => can('setup.write'))
 const canManage = computed(() => can('users.manage'))
+
+async function doLogout(): Promise<void> {
+  await globalLogout()
+}
 
 // ---- scalar fields: local drafts so a rejected save can visibly revert ----
 const yearDraft = ref<number | ''>('')
@@ -425,6 +429,17 @@ const PERMISSION_GROUPS: { labelKey: string; items: { key: Permission; labelKey:
       <strong>{{ t('settings.readOnlyTitle') }}</strong>
       <span>{{ t('setup.readOnlyHint') }}</span>
     </p>
+
+    <div v-if="currentUser" class="settings-account-strip">
+      <div class="settings-account-identity">
+        <span class="settings-account-label">Signed in as</span>
+        <strong>{{ currentUser.name }}</strong>
+        <span class="settings-account-email">{{ currentUser.email ?? (currentUser.username ? '@' + currentUser.username : '') }}</span>
+      </div>
+      <button type="button" class="btn btn-danger w-auto" @click="doLogout">
+        {{ t('auth.logout') }}
+      </button>
+    </div>
 
     <nav class="settings-tabs" role="tablist" :aria-label="t('settings.title')">
       <button
@@ -874,6 +889,43 @@ const PERMISSION_GROUPS: { labelKey: string; items: { key: Permission; labelKey:
 }
 .settings-alert strong { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; }
 .settings-alert span { color: var(--ink-soft); }
+
+.settings-account-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 14px 0 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--faint);
+  border-radius: var(--radius);
+  background: var(--wash);
+}
+.settings-account-identity {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-account-label {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.settings-account-identity strong {
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.2;
+}
+.settings-account-email {
+  color: var(--muted);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .settings-tabs {
   position: sticky;

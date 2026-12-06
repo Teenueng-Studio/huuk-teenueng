@@ -4617,7 +4617,12 @@ pub async fn list_platforms(
 fn profile_hosts(id: &str) -> &'static [&'static str] {
     match id {
         "linkedin" => &["linkedin.com", "www.linkedin.com"],
-        "threads" => &["threads.net", "www.threads.net"],
+        "threads" => &[
+            "threads.net",
+            "www.threads.net",
+            "threads.com",
+            "www.threads.com",
+        ],
         "pinterest" => &["pinterest.com", "www.pinterest.com"],
         "bluesky" => &["bsky.app"],
         "youtube" => &["youtube.com", "www.youtube.com", "youtu.be"],
@@ -5731,23 +5736,12 @@ pub async fn publish_content_social(
     } else {
         body.platform.trim()
     };
-    if platform != "facebook" {
+    if !matches!(platform, "facebook" | "instagram" | "threads") {
         return Err(ApiError::bad_request(
-            "only facebook publishing is supported",
+            "supported publishing platforms: facebook, instagram, threads",
         ));
     }
 
-    let page_id = store
-        .workspace(&ws_id)
-        .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "meta"))
-        .filter(|connection| connection.status == "connected" && !connection.external_id.is_empty())
-        .map(|connection| connection.external_id.clone())
-        .ok_or_else(|| ApiError::bad_request("connect a Meta Page before publishing"))?;
-    let page_token = store
-        .platform_token(&ws_id, "meta")
-        .ok_or_else(|| ApiError::bad_request("connect a Meta Page before publishing"))?;
-    let oauth = store.oauth.clone();
-    let graph_base = oauth.graph_base.clone();
     let default_message = if content.excerpt.trim().is_empty() {
         content.title.clone()
     } else {
@@ -5764,19 +5758,147 @@ pub async fn publish_content_social(
     } else {
         Some(link.to_string())
     };
-    drop(store);
+    let with_link = |text: &str| match &link {
+        Some(link) => format!("{text}\n\n{link}"),
+        None => text.to_string(),
+    };
 
-    let result = crate::social::publish_facebook_page(
-        oauth.http(),
-        &graph_base,
-        &page_id,
-        &page_token,
-        &message,
-        link.as_deref(),
-    )
-    .await
-    .map_err(|error| ApiError::bad_request(&format!("facebook publish failed: {error}")))?;
-    Ok(Json(json!(result)))
+    match platform {
+        "facebook" => {
+            let page_id = store
+                .workspace(&ws_id)
+                .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "meta"))
+                .filter(|connection| {
+                    connection.status == "connected" && !connection.external_id.is_empty()
+                })
+                .map(|connection| connection.external_id.clone())
+                .ok_or_else(|| ApiError::bad_request("connect a Meta Page before publishing"))?;
+            let page_token = store
+                .platform_token(&ws_id, "meta")
+                .ok_or_else(|| ApiError::bad_request("connect a Meta Page before publishing"))?;
+            let oauth = store.oauth.clone();
+            let graph_base = oauth.graph_base.clone();
+            drop(store);
+
+            let result = crate::social::publish_facebook_page(
+                oauth.http(),
+                &graph_base,
+                &page_id,
+                &page_token,
+                &message,
+                link.as_deref(),
+            )
+            .await
+            .map_err(|error| ApiError::bad_request(&format!("facebook publish failed: {error}")))?;
+            Ok(Json(json!(result)))
+        }
+        "instagram" => {
+            if content.hero_image_url.trim().is_empty() {
+                return Err(ApiError::bad_request(
+                    "Instagram publishing needs a public hero image on this content",
+                ));
+            }
+            let page_id = store
+                .workspace(&ws_id)
+                .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "meta"))
+                .filter(|connection| {
+                    connection.status == "connected" && !connection.external_id.is_empty()
+                })
+                .map(|connection| connection.external_id.clone())
+                .ok_or_else(|| {
+                    ApiError::bad_request(
+                        "connect a Meta Page with a linked Instagram account before publishing",
+                    )
+                })?;
+            let has_publish_scope = store
+                .workspace(&ws_id)
+                .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "meta"))
+                .is_some_and(|connection| {
+                    connection
+                        .scopes
+                        .iter()
+                        .any(|scope| scope == "instagram_content_publish")
+                });
+            if !has_publish_scope {
+                return Err(ApiError::bad_request(
+                    "reconnect Meta after enabling Instagram publishing (META_INSTAGRAM_PUBLISH=1 and instagram_content_publish approved)",
+                ));
+            }
+            let page_token = store.platform_token(&ws_id, "meta").ok_or_else(|| {
+                ApiError::bad_request(
+                    "connect a Meta Page with a linked Instagram account before publishing",
+                )
+            })?;
+            let oauth = store.oauth.clone();
+            let graph_base = oauth.graph_base.clone();
+            let image_url = content.hero_image_url.clone();
+            let caption = with_link(&message);
+            drop(store);
+
+            let account = crate::social::fetch_instagram_business_account(
+                oauth.http(),
+                &graph_base,
+                &page_id,
+                &page_token,
+            )
+            .await
+            .map_err(|error| {
+                ApiError::bad_request(&format!("instagram account unavailable: {error}"))
+            })?;
+            let result = crate::social::publish_instagram_image(
+                oauth.http(),
+                &graph_base,
+                &account.id,
+                &account.username,
+                &page_token,
+                &image_url,
+                &caption,
+            )
+            .await
+            .map_err(|error| {
+                ApiError::bad_request(&format!("instagram publish failed: {error}"))
+            })?;
+            Ok(Json(json!(result)))
+        }
+        _ => {
+            let connection = store
+                .workspace(&ws_id)
+                .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "threads"))
+                .filter(|connection| connection.status == "connected")
+                .cloned()
+                .ok_or_else(|| {
+                    ApiError::bad_request("connect a Threads account before publishing")
+                })?;
+            let access_token = store.platform_token(&ws_id, "threads").ok_or_else(|| {
+                ApiError::bad_request("connect a Threads account before publishing")
+            })?;
+            let oauth = store.oauth.clone();
+            let graph_base = crate::oauth::threads_graph_base();
+            let text = with_link(&message);
+            // Threads supports text-only posts; only attach a hero image when
+            // it is already a public URL (relative CMS paths are not fetchable
+            // by Threads).
+            let image_url = content
+                .hero_image_url
+                .trim()
+                .starts_with("https://")
+                .then(|| content.hero_image_url.clone());
+            drop(store);
+
+            let result = crate::social::publish_threads(
+                oauth.http(),
+                &graph_base,
+                &connection.external_id,
+                &connection.handle,
+                &access_token,
+                &text,
+                image_url.as_deref(),
+            )
+            .await
+            .map_err(|error| ApiError::bad_request(&format!("threads publish failed: {error}")))?;
+            Ok(Json(json!(result)))
+        }
+    }
 }
 
 // ---- public delivery (published content only) ----

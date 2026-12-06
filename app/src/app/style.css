@@ -7337,3 +7337,33 @@ header.topbar .in-topbar .tabselect-item.active {
     min-height: 320px;
   }
 }
+
+/* Voice tab: fill the 16:9 card instead of leaving empty gutters. */
+.brandpage .brand-body:has(.brand-voice-layout) {
+  align-content: stretch !important;
+  height: 100% !important;
+  min-height: 100% !important;
+  overflow: hidden !important;
+}
+
+.brandpage .brand-voice-layout {
+  width: 100% !important;
+  max-width: none !important;
+  height: 100% !important;
+  min-height: 100% !important;
+}
+
+.brandpage .brand-voice-step .brand-voice-fields {
+  height: 100% !important;
+  grid-template-rows: repeat(4, minmax(0, 1fr)) !important;
+}
+
+.brandpage .brand-voice-step .brand-field-group {
+  justify-content: center !important;
+}
+
+.brandpage .brand-voice-step .brand-voice-panels,
+.brandpage .brand-voice-step .brand-rule-card {
+  height: 100% !important;
+  min-height: 0 !important;
+}

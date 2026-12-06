@@ -357,6 +357,9 @@ Environment:
 # Meta — one login covers the Facebook Page + its linked Instagram account
 export META_APP_ID=...          # Meta developer app → Settings → Basic
 export META_APP_SECRET=...
+# Threads — use the separate Threads app ID/secret, not the Facebook pair
+export THREADS_APP_ID=...
+export THREADS_APP_SECRET=...
 # Google / YouTube
 export GOOGLE_CLIENT_ID=...
 export GOOGLE_CLIENT_SECRET=...
@@ -399,8 +402,11 @@ the app can link straight to the account.
 Meta app checklist: create a **Business**-type app, add the *Facebook Login* product, register the
 redirect URI, and request the scopes you need (`pages_show_list`, `pages_read_engagement`,
 `pages_manage_posts`, `read_insights`, `business_management`, `instagram_basic`,
-`instagram_manage_insights`) — the Instagram scopes require App Review. Until review passes, the
-app works in development mode for app admins/testers.
+`instagram_manage_insights`). Instagram publishing additionally needs
+`instagram_content_publish` and App Review; after approval set
+`META_INSTAGRAM_PUBLISH=1` so the OAuth scope is requested. Until review passes, the app works in
+development mode for app admins/testers. Threads
+uses its own App ID/secret and the `threads_basic` + `threads_content_publish` scopes.
 
 ## Live content mirror
 

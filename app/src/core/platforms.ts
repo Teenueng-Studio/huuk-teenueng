@@ -42,7 +42,7 @@ export interface PlatformMeta {
  */
 const PROFILE_HOSTS: Record<FeedPlatformId, string[]> = {
   linkedin: ['linkedin.com', 'www.linkedin.com'],
-  threads: ['threads.net', 'www.threads.net'],
+  threads: ['threads.net', 'www.threads.net', 'threads.com', 'www.threads.com'],
   pinterest: ['pinterest.com', 'www.pinterest.com'],
   bluesky: ['bsky.app'],
   youtube: ['youtube.com', 'www.youtube.com', 'youtu.be'],
@@ -101,7 +101,7 @@ export function profileUrl(id: FeedPlatformId, handle: string | null | undefined
         ? `https://linkedin.com/${clean}`
         : `https://linkedin.com/company/${clean}`
     case 'threads':
-      return `https://threads.net/@${clean}`
+      return `https://www.threads.com/@${clean}`
     case 'pinterest':
       return `https://pinterest.com/${clean}`
     case 'bluesky':

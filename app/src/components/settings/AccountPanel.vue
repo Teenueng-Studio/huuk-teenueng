@@ -2,7 +2,7 @@
 // Account section — moved out of the avatar popup onto the Settings
 // workspace tab: profile name, password change, guide, packages, and sign-out.
 import { computed, ref } from 'vue'
-import { currentUser, logout, logoutAll } from '@/core/auth'
+import { currentUser, globalLogout, logoutAll } from '@/core/auth'
 import { t } from '@/core/i18n'
 import ProfilePanel from '@/components/overlays/ProfilePanel.vue'
 import ChangePasswordModal from '@/components/overlays/ChangePasswordModal.vue'
@@ -33,7 +33,7 @@ const planDisplay = computed(() => {
 })
 
 async function doLogout(): Promise<void> {
-  await logout()
+  await globalLogout()
 }
 
 async function doLogoutAll(): Promise<void> {

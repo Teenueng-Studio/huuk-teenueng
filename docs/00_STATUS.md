@@ -17,8 +17,10 @@
 - [x] Review Hub MVP — magic link, comments, approve/request changes, expiry/revoke
 - [ ] Video timecode proofing / visual diff / white-label PDF — ยังไม่สร้าง
 - [x] Plan limits — workspace/member caps ตาม plan (manual activation, ไม่มี payment gateway)
-- [x] Meta Facebook Page publishing — backend + Content Studio modal (ยังไม่มี Instagram/TikTok/YouTube)
-- [ ] Real analytics และ social publishing เจ้าอื่น (Instagram/TikTok/YouTube) — ยังเป็น partial/mock
+- [x] Facebook Page publishing — backend + Content Studio modal
+- [x] Instagram single-image publishing ผ่าน Meta Page ที่ผูกบัญชีธุรกิจ
+- [x] Threads text/image publishing + OAuth แยก
+- [ ] Real analytics และ social publishing เจ้าอื่น (TikTok/YouTube/LinkedIn) — ยังเป็น partial/mock
 - [ ] `MAX_ACCOUNTS=20` — ต้องตัดสินใจว่าจะเพิ่มก่อนรับเอเจนซีหลายรายหรือไม่
 
 ## Next 3

@@ -393,10 +393,10 @@ export const linkPage: LinkPage = {
 }
 
 export const platformGoals: PlatformGoal[] = [
-  { platform: 'Facebook', start: 1200, goal: 5000 },
-  { platform: 'Instagram', start: 3400, goal: 10000 },
-  { platform: 'TikTok', start: 2100, goal: 10000 },
-  { platform: 'Youtube', start: 800, goal: 5000 },
+  { platform: 'Facebook', start: 18420, goal: 35000 },
+  { platform: 'Instagram', start: 12860, goal: 110000 },
+  { platform: 'TikTok', start: 9640, goal: 108000 },
+  { platform: 'Youtube', start: 4210, goal: 80000 },
 ]
 
 // ---- workspaces ----

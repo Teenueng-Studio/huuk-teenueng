@@ -27,11 +27,11 @@ describe('SocialMediaBar (wireframe)', () => {
     const w = mountBar()
     await settle()
     await flushPromises()
-    const link = w.find('a.socialname')
-    expect(link.exists()).toBe(true)
-    expect(link.attributes('href')).toBe('https://www.facebook.com/profile.php?id=102400000000001')
-    expect(link.attributes('target')).toBe('_blank')
-    expect(link.attributes('rel')).toContain('noopener')
+    const link = w.findAll('a.socialname').find((a) => a.text() === 'Meta')
+    expect(link?.exists()).toBe(true)
+    expect(link?.attributes('href')).toBe('https://www.facebook.com/profile.php?id=102400000000001')
+    expect(link!.attributes('target')).toBe('_blank')
+    expect(link!.attributes('rel')).toContain('noopener')
   })
 
   it('renders the label and a checkbox for every platform', async () => {

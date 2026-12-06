@@ -570,7 +570,7 @@
   padding: 22px;
   overflow: hidden;
   border-radius: 22px;
-  background: #0f172a url('/login-art.jpg') center / cover no-repeat;
+  background: linear-gradient(145deg, #07110c 0%, #123a2a 45%, #1e4a35 100%);
   box-shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
   color: #fff;
 }

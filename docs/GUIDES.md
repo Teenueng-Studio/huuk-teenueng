@@ -88,6 +88,7 @@ simulated form to a redirect to the provider automatically:
 
 ```sh
 export META_APP_ID=... META_APP_SECRET=...            # Facebook + Instagram (one Meta app)
+export THREADS_APP_ID=... THREADS_APP_SECRET=...      # Threads (separate Threads app)
 export GOOGLE_CLIENT_ID=... GOOGLE_CLIENT_SECRET=...  # YouTube
 export TIKTOK_CLIENT_KEY=... TIKTOK_CLIENT_SECRET=... # TikTok
 export PUBLIC_URL=http://localhost:8787 FRONTEND_URL=http://localhost:5173

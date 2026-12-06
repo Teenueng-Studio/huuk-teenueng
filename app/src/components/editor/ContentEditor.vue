@@ -12,6 +12,7 @@ import { renderMarkdown } from '@/core/markdown'
 import { currentUser } from '@/core/auth'
 import { t } from '@/core/i18n'
 import Drawer from '@/components/overlays/Drawer.vue'
+import { Input, InputGroup, Label, Select, Textarea } from '@/components/ui'
 import ReviewShareModal from '@/components/review/ReviewShareModal.vue'
 import SocialPublishModal from '@/components/review/SocialPublishModal.vue'
 import type { Content, ContentKind, ContentRevision, ContentStatus } from '@/mock/db'
@@ -35,8 +36,12 @@ const planAllowsSocial = computed(() =>
   ['agency', 'business', 'enterprise'].includes((currentUser.value?.plan ?? '').toLowerCase()),
 )
 const canSocial = computed(() => canPublish.value && (!authRequired.value || planAllowsSocial.value))
-const metaConnected = computed(() =>
-  Boolean(platforms.value?.some((platform) => platform.id === 'meta' && platform.status === 'connected' && platform.hasToken !== false)),
+const socialConnected = computed(() =>
+  Boolean(platforms.value?.some((platform) =>
+    (platform.id === 'meta' || platform.id === 'threads')
+    && platform.status === 'connected'
+    && platform.hasToken !== false,
+  )),
 )
 
 const itemQ = useContentItem(computed(() => props.id))
@@ -60,6 +65,14 @@ interface Editable {
   seoTitle: string
   seoDescription: string
 }
+
+const LIMITS = {
+  excerpt: 500,
+  seoTitle: 60,
+  seoDescription: 160,
+  seoTitleInput: 200,
+  seoDescriptionInput: 500,
+} as const
 
 function fromContent(c: Content): Editable {
   return {
@@ -143,10 +156,10 @@ const shownUrl = computed(() =>
 )
 const seoTitleLength = computed(() => draft.value?.seoTitle.length ?? 0)
 const seoDescLength = computed(() => draft.value?.seoDescription.length ?? 0)
-const seoTitleTone = computed(() => (seoTitleLength.value > 60 ? 'warn' : 'ok'))
-const seoDescTone = computed(() => (seoDescLength.value > 160 ? 'warn' : 'ok'))
-const seoTitlePct = computed(() => Math.min(100, Math.round((seoTitleLength.value / 60) * 100)))
-const seoDescPct = computed(() => Math.min(100, Math.round((seoDescLength.value / 160) * 100)))
+const seoTitleTone = computed(() => (seoTitleLength.value > LIMITS.seoTitle ? 'warn' : 'ok'))
+const seoDescTone = computed(() => (seoDescLength.value > LIMITS.seoDescription ? 'warn' : 'ok'))
+const seoTitlePct = computed(() => Math.min(100, Math.round((seoTitleLength.value / LIMITS.seoTitle) * 100)))
+const seoDescPct = computed(() => Math.min(100, Math.round((seoDescLength.value / LIMITS.seoDescription) * 100)))
 const serpTitle = computed(() => draft.value?.seoTitle || draft.value?.title || t('studio.untitledPost'))
 const serpDescription = computed(() => draft.value?.seoDescription || draft.value?.excerpt || '')
 const serpHost = computed(() => (typeof window === 'undefined' ? 'localhost' : window.location.host))
@@ -157,6 +170,11 @@ const inspectorTabs = computed(() => [
   { id: 'all' as const, label: t('studio.inspector.all') },
   { id: 'general' as const, label: t('studio.inspector.general') },
   { id: 'seo' as const, label: t('studio.inspector.seo') },
+])
+const kindOptions = computed(() => [
+  { value: 'article', label: t('studio.kind.article') },
+  { value: 'page', label: t('studio.kind.page') },
+  { value: 'note', label: t('studio.kind.note') },
 ])
 
 watch(
@@ -552,7 +570,7 @@ function formatStamp(stamp: string): string {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><path d="m8.59 13.51 6.83 3.98" /><path d="m15.41 6.51-6.82 3.98" /></svg>
           <span class="studio-btn-label">{{ t('studio.shareReview') }}</span>
         </button>
-        <button v-if="canSocial" type="button" class="studio-icon-btn" :title="metaConnected ? t('studio.publishSocial') : t('studio.connectMetaFirst')" :disabled="!metaConnected" data-testid="studio-publish-social" @click="socialOpen = true">
+        <button v-if="canSocial" type="button" class="studio-icon-btn" :title="socialConnected ? t('studio.publishSocial') : t('studio.connectSocialFirst')" :disabled="!socialConnected" data-testid="studio-publish-social" @click="socialOpen = true">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7" /><path d="M16 6l-4-4-4 4" /><path d="M12 2v14" /></svg>
           <span class="studio-btn-label">{{ t('studio.publishSocial') }}</span>
         </button>
@@ -594,8 +612,8 @@ function formatStamp(stamp: string): string {
               </span>
             </button>
             <div class="studio-schedule-block">
-              <label class="studio-field-label" for="studio-schedule">{{ t('studio.scheduleFor') }}</label>
-              <input id="studio-schedule" v-model="scheduleLocal" type="datetime-local" class="field studio-input" />
+              <Label class="studio-field-label" html-for="studio-schedule">{{ t('studio.scheduleFor') }}</Label>
+              <Input id="studio-schedule" v-model="scheduleLocal" type="datetime-local" />
               <button type="button" class="btn w-auto studio-small-btn" :disabled="!scheduleLocal" @click="schedulePublish">
                 {{ t('studio.schedule') }}
               </button>
@@ -666,7 +684,7 @@ function formatStamp(stamp: string): string {
 
       <div class="studio-title-card">
         <input v-model="draft.title" class="studio-title-input" :disabled="!canEdit" :aria-label="t('studio.field.title')" :placeholder="t('studio.untitled')" />
-        <input v-model="draft.excerpt" class="studio-subtitle-input" :disabled="!canEdit" :aria-label="t('studio.field.excerpt')" maxlength="500" placeholder="Add a subtitle or brief summary for cards and previews…" />
+        <input v-model="draft.excerpt" class="studio-subtitle-input" :disabled="!canEdit" :aria-label="t('studio.field.excerpt')" :maxlength="LIMITS.excerpt" :placeholder="t('studio.subtitlePlaceholder')" />
       </div>
     </section>
 
@@ -708,7 +726,7 @@ function formatStamp(stamp: string): string {
             <span>UTF-8</span>
           </div>
           <div v-if="linkOpen" class="studio-linkbar">
-            <input v-model="linkDraft" class="field studio-input" :aria-label="t('studio.linkPrompt')" placeholder="https://" @keydown.enter.prevent="confirmLink" @keydown.esc.prevent="cancelLink" />
+            <Input v-model="linkDraft" :aria-label="t('studio.linkPrompt')" placeholder="https://" @keydown.enter.prevent="confirmLink" @keydown.esc.prevent="cancelLink" />
             <button type="button" class="btn w-auto studio-small-btn" :disabled="!linkDraft.trim()" @click="confirmLink">{{ t('common.add') }}</button>
             <button type="button" class="btn w-auto studio-small-btn" @click="cancelLink">{{ t('common.cancel') }}</button>
           </div>
@@ -777,47 +795,42 @@ function formatStamp(stamp: string): string {
         <div v-show="inspectorTab !== 'seo'" class="studio-general">
           <div class="studio-settings-row is-three">
             <div class="studio-field">
-              <label class="studio-field-label" for="studio-slug">{{ t('studio.field.slug') }}</label>
-              <div class="studio-prefix-input">
-                <span>{{ t('studio.slugPrefix') }}</span>
-                <input id="studio-slug" v-model="draft.slug" :disabled="!canEdit" />
-              </div>
+              <Label class="studio-field-label" html-for="studio-slug">{{ t('studio.field.slug') }}</Label>
+              <InputGroup :prefix="t('studio.slugPrefix')">
+                <Input id="studio-slug" v-model="draft.slug" :disabled="!canEdit" />
+              </InputGroup>
             </div>
             <div class="studio-field">
-              <label class="studio-field-label" for="studio-kind">{{ t('studio.postFormat') }}</label>
-              <select id="studio-kind" v-model="draft.kind" class="field studio-input" :disabled="!canEdit">
-                <option value="article">{{ t('studio.kind.article') }}</option>
-                <option value="page">{{ t('studio.kind.page') }}</option>
-                <option value="note">{{ t('studio.kind.note') }}</option>
-              </select>
+              <Label class="studio-field-label" html-for="studio-kind">{{ t('studio.postFormat') }}</Label>
+              <Select id="studio-kind" v-model="draft.kind" :options="kindOptions" :disabled="!canEdit" />
             </div>
             <div class="studio-field">
               <div class="studio-label-row">
-                <label class="studio-field-label" for="studio-excerpt">{{ t('studio.cardSummary') }}</label>
-                <span class="studio-counter">{{ draft.excerpt.length }} / 500</span>
+                <Label class="studio-field-label" html-for="studio-excerpt">{{ t('studio.cardSummary') }}</Label>
+                <span class="studio-counter">{{ draft.excerpt.length }} / {{ LIMITS.excerpt }}</span>
               </div>
-              <textarea id="studio-excerpt" v-model="draft.excerpt" class="field studio-input studio-textarea-sm" :disabled="!canEdit" maxlength="500" rows="2"></textarea>
+              <Textarea id="studio-excerpt" v-model="draft.excerpt" :disabled="!canEdit" :maxlength="LIMITS.excerpt" :rows="2" />
             </div>
           </div>
 
           <div class="studio-settings-row is-tags-hero">
             <div class="studio-field">
               <div class="studio-label-row">
-                <label class="studio-field-label" for="studio-tags">{{ t('studio.tagsTopics') }}</label>
+                <Label class="studio-field-label" html-for="studio-tags">{{ t('studio.tagsTopics') }}</Label>
                 <span class="studio-counter">{{ t('studio.tagHint') }}</span>
               </div>
               <div class="studio-tagbox">
                 <span v-for="tag in tags" :key="tag" class="studio-tag">
                   #{{ tag }}
-                  <button type="button" :aria-label="`Remove ${tag}`" @click="removeTag(tag)">×</button>
+                  <button type="button" :aria-label="t('studio.removeTag', { tag })" @click="removeTag(tag)">×</button>
                 </span>
                 <input id="studio-tags" v-model="tagDraft" class="studio-tag-input" :disabled="!canEdit" :placeholder="t('studio.addTag')" @keydown="onTagKeydown" @blur="addTag" />
               </div>
             </div>
             <div class="studio-field">
-              <label class="studio-field-label" for="studio-hero">{{ t('studio.heroCover') }}</label>
+              <Label class="studio-field-label" html-for="studio-hero">{{ t('studio.heroCover') }}</Label>
               <div class="studio-hero-input-row">
-                <input id="studio-hero" v-model="draft.heroImageUrl" class="field studio-input" :disabled="!canEdit" placeholder="https://" />
+                <Input id="studio-hero" v-model="draft.heroImageUrl" :disabled="!canEdit" placeholder="https://" />
                 <button v-if="draft.heroImageUrl" type="button" class="btn w-auto studio-small-btn" @click="draft.heroImageUrl = ''">{{ t('studio.clear') }}</button>
               </div>
               <div class="studio-hero-preview" :class="{ 'is-empty': !draft.heroImageUrl || heroBroken }">
@@ -841,18 +854,18 @@ function formatStamp(stamp: string): string {
             <div class="studio-seo-fields">
               <div class="studio-field">
                 <div class="studio-label-row">
-                  <label class="studio-field-label" for="studio-seo-title">{{ t('studio.field.seoTitle') }}</label>
-                  <span class="studio-counter" :class="`is-${seoTitleTone}`">{{ t('studio.optimal', { n: seoTitleLength, max: 60 }) }}</span>
+                  <Label class="studio-field-label" html-for="studio-seo-title">{{ t('studio.field.seoTitle') }}</Label>
+                  <span class="studio-counter" :class="`is-${seoTitleTone}`">{{ t('studio.optimal', { n: seoTitleLength, max: LIMITS.seoTitle }) }}</span>
                 </div>
-                <input id="studio-seo-title" v-model="draft.seoTitle" class="field studio-input" :disabled="!canEdit" maxlength="200" />
+                <Input id="studio-seo-title" v-model="draft.seoTitle" :disabled="!canEdit" :maxlength="LIMITS.seoTitleInput" />
                 <div class="studio-meter"><span :class="`is-${seoTitleTone}`" :style="{ width: `${seoTitlePct}%` }"></span></div>
               </div>
               <div class="studio-field">
                 <div class="studio-label-row">
-                  <label class="studio-field-label" for="studio-seo-desc">{{ t('studio.field.seoDescription') }}</label>
-                  <span class="studio-counter" :class="`is-${seoDescTone}`">{{ t('studio.optimal', { n: seoDescLength, max: 160 }) }}</span>
+                  <Label class="studio-field-label" html-for="studio-seo-desc">{{ t('studio.field.seoDescription') }}</Label>
+                  <span class="studio-counter" :class="`is-${seoDescTone}`">{{ t('studio.optimal', { n: seoDescLength, max: LIMITS.seoDescription }) }}</span>
                 </div>
-                <textarea id="studio-seo-desc" v-model="draft.seoDescription" class="field studio-input studio-textarea-sm" :disabled="!canEdit" maxlength="500" rows="3"></textarea>
+                <Textarea id="studio-seo-desc" v-model="draft.seoDescription" :disabled="!canEdit" :maxlength="LIMITS.seoDescriptionInput" :rows="3" />
                 <div class="studio-meter"><span :class="`is-${seoDescTone}`" :style="{ width: `${seoDescPct}%` }"></span></div>
               </div>
             </div>
@@ -873,7 +886,7 @@ function formatStamp(stamp: string): string {
                   </span>
                   <span>
                     <strong>{{ brandName }}</strong>
-                    <small>{{ serpHost }} › read › {{ draft.slug || 'untitled' }}</small>
+                    <small>{{ serpHost }} › read › {{ draft.slug || t('studio.untitledSlug') }}</small>
                   </span>
                 </div>
                 <h4>{{ serpTitle }}</h4>
@@ -925,12 +938,13 @@ function formatStamp(stamp: string): string {
     />
   </div>
   <div v-else class="py-2 grid gap-2 justify-items-center in-[.deck.full]:justify-items-start">
-    <p class="muted">Content not found</p>
+    <p class="muted">{{ t('studio.contentNotFound') }}</p>
     <RouterLink class="btn w-auto" to="/studio">{{ t('studio.title') }}</RouterLink>
   </div>
 </template>
 
 <style scoped>
+
 .studio-editor {
   container-type: inline-size;
   --studio-line: color-mix(in srgb, var(--ink) 12%, transparent);
@@ -1015,7 +1029,6 @@ function formatStamp(stamp: string): string {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 12px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1027,7 +1040,6 @@ function formatStamp(stamp: string): string {
 
 .studio-crumb-sep {
   color: var(--studio-line);
-  font-size: 13px;
 }
 
 .studio-editor .statuschip {
@@ -1040,7 +1052,6 @@ function formatStamp(stamp: string): string {
   background: var(--studio-wash);
   color: var(--muted);
   font-family: var(--font);
-  font-size: 11px;
   font-weight: 650;
   line-height: 1.2;
   white-space: nowrap;
@@ -1081,7 +1092,6 @@ function formatStamp(stamp: string): string {
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 11.5px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -1112,7 +1122,6 @@ function formatStamp(stamp: string): string {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 11.5px;
   font-weight: 550;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
@@ -1141,7 +1150,6 @@ function formatStamp(stamp: string): string {
   background: var(--surface);
   color: var(--muted);
   font: inherit;
-  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
   box-shadow: var(--shadow-xs);
@@ -1168,7 +1176,6 @@ function formatStamp(stamp: string): string {
   background: var(--studio-wash);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
   font-weight: 700;
 }
 
@@ -1180,7 +1187,6 @@ function formatStamp(stamp: string): string {
   background: var(--surface);
   color: var(--ink);
   font: inherit;
-  font-size: 11.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1207,7 +1213,6 @@ function formatStamp(stamp: string): string {
   background: var(--ink);
   color: var(--studio-accent-ink);
   font: inherit;
-  font-size: 11.5px;
   font-weight: 650;
   cursor: pointer;
 }
@@ -1258,7 +1263,6 @@ function formatStamp(stamp: string): string {
 .studio-menu-label {
   padding: 5px 7px 6px;
   color: var(--muted);
-  font-size: 9.5px;
   font-weight: 750;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -1294,13 +1298,11 @@ function formatStamp(stamp: string): string {
 }
 
 .studio-publish-option strong {
-  font-size: 11.5px;
   font-weight: 650;
 }
 
 .studio-publish-option small {
   color: var(--muted);
-  font-size: 10px;
   line-height: 1.35;
 }
 
@@ -1334,11 +1336,6 @@ function formatStamp(stamp: string): string {
   margin: 0;
 }
 
-.studio-schedule-block .studio-input {
-  min-height: 30px;
-  font-size: 11px;
-}
-
 .studio-schedule-block .studio-small-btn {
   justify-self: start;
 }
@@ -1354,7 +1351,6 @@ function formatStamp(stamp: string): string {
   background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 11.5px;
   font-weight: 550;
   text-align: left;
   cursor: pointer;
@@ -1374,7 +1370,6 @@ function formatStamp(stamp: string): string {
   width: auto;
   min-height: 28px;
   padding: 0 9px;
-  font-size: 11px;
 }
 
 .studio-alert {
@@ -1386,7 +1381,6 @@ function formatStamp(stamp: string): string {
   padding: 8px 11px;
   border: 1px solid var(--studio-line);
   border-radius: 8px;
-  font-size: 11.5px;
 }
 
 .studio-alert.is-warning {
@@ -1409,7 +1403,6 @@ function formatStamp(stamp: string): string {
 .studio-notice {
   margin: 0 0 10px;
   color: var(--muted);
-  font-size: 11.5px;
 }
 
 .studio-doc-head {
@@ -1445,7 +1438,6 @@ function formatStamp(stamp: string): string {
   align-items: center;
   gap: 5px;
   color: var(--muted);
-  font-size: 9.5px;
   font-weight: 750;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1472,7 +1464,6 @@ function formatStamp(stamp: string): string {
   overflow: hidden;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 10.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -1488,7 +1479,6 @@ function formatStamp(stamp: string): string {
   background: var(--studio-wash);
   color: var(--ink);
   font: inherit;
-  font-size: 10.5px;
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
@@ -1506,7 +1496,6 @@ function formatStamp(stamp: string): string {
   align-items: center;
   gap: 4px;
   color: var(--muted);
-  font-size: 11.5px;
 }
 
 .studio-doc-meta strong {
@@ -1543,7 +1532,6 @@ function formatStamp(stamp: string): string {
 .studio-title-input {
   color: var(--ink) !important;
   font-family: var(--font) !important;
-  font-size: 27px !important;
   font-weight: 720 !important;
   line-height: 1.2 !important;
   letter-spacing: -0.035em;
@@ -1560,7 +1548,6 @@ function formatStamp(stamp: string): string {
   white-space: nowrap;
   color: var(--muted) !important;
   font-family: var(--font) !important;
-  font-size: 13.5px !important;
   font-weight: 450 !important;
   line-height: 1.45 !important;
   background: transparent !important;
@@ -1618,7 +1605,6 @@ function formatStamp(stamp: string): string {
   border-radius: 6px;
   background: transparent;
   color: var(--ink);
-  font-size: 11.5px;
   cursor: pointer;
 }
 
@@ -1640,7 +1626,6 @@ function formatStamp(stamp: string): string {
 
 .studio-tool.is-mono {
   font-family: var(--mono);
-  font-size: 10.5px;
 }
 
 .studio-tool-sep {
@@ -1660,7 +1645,6 @@ function formatStamp(stamp: string): string {
   background: var(--surface);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
   white-space: nowrap;
 }
 
@@ -1704,7 +1688,6 @@ function formatStamp(stamp: string): string {
   padding: 6px 14px;
   border-bottom: 1px solid var(--studio-faint);
   color: var(--muted);
-  font-size: 9.5px;
   font-weight: 650;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -1733,7 +1716,6 @@ function formatStamp(stamp: string): string {
   background: transparent;
   color: var(--ink);
   font-family: var(--mono);
-  font-size: 12.5px;
   line-height: 1.75;
   resize: vertical;
   outline: none;
@@ -1751,11 +1733,6 @@ function formatStamp(stamp: string): string {
   padding: 7px 10px;
   border-bottom: 1px solid var(--studio-faint);
   background: var(--studio-wash);
-}
-
-.studio-linkbar .studio-input {
-  flex: 1;
-  min-width: 0;
 }
 
 .studio-preview-article {
@@ -1780,7 +1757,6 @@ function formatStamp(stamp: string): string {
   background: var(--studio-wash);
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
   font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -1806,7 +1782,6 @@ function formatStamp(stamp: string): string {
   margin: 0 0 6px;
   color: var(--ink);
   font-family: var(--font);
-  font-size: 26px;
   font-weight: 750;
   line-height: 1.15;
   letter-spacing: -0.03em;
@@ -1818,14 +1793,12 @@ function formatStamp(stamp: string): string {
   border-bottom: 1px solid var(--studio-line);
   color: var(--muted);
   font-family: var(--font-display);
-  font-size: 16px;
   font-style: italic;
   line-height: 1.55;
 }
 
 .studio-preview-article :deep(.markdown) {
   color: var(--muted);
-  font-size: 13.5px;
   line-height: 1.75;
 }
 
@@ -1838,10 +1811,6 @@ function formatStamp(stamp: string): string {
   letter-spacing: -0.02em;
   margin: 20px 0 8px;
 }
-
-.studio-preview-article :deep(.markdown h1) { font-size: 22px; }
-.studio-preview-article :deep(.markdown h2) { font-size: 18px; }
-.studio-preview-article :deep(.markdown h3) { font-size: 15px; }
 .studio-preview-article :deep(.markdown p) { margin: 0 0 12px; }
 .studio-preview-article :deep(.markdown a) { color: var(--studio-accent); text-decoration: underline; text-underline-offset: 3px; }
 .studio-preview-article :deep(.markdown code) {
@@ -1850,7 +1819,6 @@ function formatStamp(stamp: string): string {
   border-radius: 4px;
   background: var(--studio-wash);
   font-family: var(--mono);
-  font-size: 0.9em;
 }
 .studio-preview-article :deep(.markdown pre) {
   overflow-x: auto;
@@ -1917,7 +1885,6 @@ function formatStamp(stamp: string): string {
   margin: 0;
   color: var(--ink);
   font-family: var(--font);
-  font-size: 13px;
   font-weight: 700;
   letter-spacing: -0.01em;
 }
@@ -1925,7 +1892,6 @@ function formatStamp(stamp: string): string {
 .studio-inspector-title p {
   margin: 1px 0 0;
   color: var(--muted);
-  font-size: 10.5px;
   line-height: 1.35;
 }
 
@@ -1947,7 +1913,6 @@ function formatStamp(stamp: string): string {
   background: transparent;
   color: var(--muted);
   font: inherit;
-  font-size: 10.5px;
   font-weight: 550;
   cursor: pointer;
 }
@@ -1994,8 +1959,9 @@ function formatStamp(stamp: string): string {
 
 .studio-field-label {
   color: var(--ink);
-  font-size: 10.5px;
   font-weight: 600;
+  text-transform: none;
+  letter-spacing: normal;
 }
 
 .studio-label-row {
@@ -2008,7 +1974,6 @@ function formatStamp(stamp: string): string {
 .studio-counter {
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 9.5px;
   font-weight: 500;
 }
 
@@ -2018,71 +1983,6 @@ function formatStamp(stamp: string): string {
 
 .studio-counter.is-warn {
   color: var(--studio-warn);
-}
-
-.studio-input {
-  width: 100%;
-  min-height: 32px;
-  padding: 5px 8px !important;
-  border: 1px solid var(--studio-line) !important;
-  border-radius: 7px !important;
-  background: var(--surface) !important;
-  color: var(--ink) !important;
-  font-family: var(--font) !important;
-  font-size: 11.5px !important;
-  line-height: 1.4 !important;
-  outline: none;
-  box-shadow: none !important;
-}
-
-.studio-input:focus {
-  border-color: var(--studio-accent-line);
-  box-shadow: 0 0 0 2px var(--studio-accent-wash);
-}
-
-.studio-textarea-sm {
-  min-height: 52px;
-  resize: vertical;
-}
-
-.studio-prefix-input {
-  display: flex;
-  align-items: stretch;
-  overflow: hidden;
-  border: 1px solid var(--studio-line);
-  border-radius: 7px;
-  background: var(--surface);
-}
-
-.studio-prefix-input:focus-within {
-  border-color: var(--studio-accent-line);
-  box-shadow: 0 0 0 2px var(--studio-accent-wash);
-}
-
-.studio-prefix-input > span {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 7px;
-  border-right: 1px solid var(--studio-line);
-  background: var(--studio-wash);
-  color: var(--muted);
-  font-family: var(--mono);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.studio-prefix-input input {
-  min-width: 0;
-  flex: 1;
-  padding: 5px 8px !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent !important;
-  color: var(--ink) !important;
-  font-family: var(--mono) !important;
-  font-size: 11px !important;
-  outline: none;
-  box-shadow: none !important;
 }
 
 .studio-tagbox {
@@ -2112,7 +2012,6 @@ function formatStamp(stamp: string): string {
   background: var(--studio-accent-wash);
   color: var(--studio-accent);
   font-family: var(--mono);
-  font-size: 9.5px;
   font-weight: 600;
 }
 
@@ -2126,7 +2025,6 @@ function formatStamp(stamp: string): string {
   border: 0;
   background: transparent;
   color: currentColor;
-  font-size: 13px;
   line-height: 1;
   cursor: pointer;
 }
@@ -2140,7 +2038,6 @@ function formatStamp(stamp: string): string {
   background: transparent !important;
   color: var(--ink) !important;
   font-family: var(--font) !important;
-  font-size: 11px !important;
   outline: none;
   box-shadow: none !important;
 }
@@ -2149,10 +2046,6 @@ function formatStamp(stamp: string): string {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.studio-hero-input-row .studio-input {
-  flex: 1;
 }
 
 .studio-hero-preview {
@@ -2184,28 +2077,21 @@ function formatStamp(stamp: string): string {
 
 .studio-hero-empty strong {
   color: var(--muted);
-  font-size: 10.5px;
   font-weight: 600;
-}
-
-.studio-hero-empty span {
-  font-size: 9.5px;
 }
 
 .studio-seo-intro h3 {
   margin: 0;
   color: var(--ink);
   font-family: var(--font);
-  font-size: 10.5px;
   font-weight: 750;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  letter-spacing: normal;
+  text-transform: none;
 }
 
 .studio-seo-intro p {
   margin: 2px 0 0;
   color: var(--muted);
-  font-size: 10.5px;
 }
 
 .studio-seo-grid {
@@ -2260,7 +2146,6 @@ function formatStamp(stamp: string): string {
   gap: 4px 8px;
   min-width: 0;
   color: var(--muted);
-  font-size: 9.5px;
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -2301,7 +2186,6 @@ function formatStamp(stamp: string): string {
   border-radius: 50%;
   background: var(--studio-accent);
   color: var(--studio-accent-ink);
-  font-size: 9px;
   font-weight: 700;
 }
 
@@ -2315,7 +2199,6 @@ function formatStamp(stamp: string): string {
 .studio-serp-brand strong {
   overflow: hidden;
   color: var(--ink);
-  font-size: 10.5px;
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2324,7 +2207,6 @@ function formatStamp(stamp: string): string {
 .studio-serp-brand small {
   overflow: hidden;
   color: var(--muted);
-  font-size: 9.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2333,7 +2215,6 @@ function formatStamp(stamp: string): string {
   margin: 4px 0 0;
   color: var(--studio-accent);
   font-family: var(--font);
-  font-size: 15px;
   font-weight: 500;
   line-height: 1.3;
 }
@@ -2343,7 +2224,6 @@ function formatStamp(stamp: string): string {
   display: -webkit-box;
   overflow: hidden;
   color: var(--muted);
-  font-size: 11px;
   line-height: 1.5;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -2428,14 +2308,6 @@ function formatStamp(stamp: string): string {
     width: 100%;
   }
 
-  .studio-title-input {
-    font-size: 20px !important;
-  }
-
-  .studio-subtitle-input {
-    font-size: 12.5px !important;
-  }
-
   .studio-preview-article {
     padding: 20px 18px;
   }
@@ -2453,7 +2325,6 @@ function formatStamp(stamp: string): string {
   .studio-inspector-tab {
     flex: 1;
     padding: 0 5px;
-    font-size: 9.5px;
   }
 
   .studio-seo,
@@ -2466,9 +2337,7 @@ function formatStamp(stamp: string): string {
     display: none;
   }
 }
-</style>
 
-<style scoped>
 /* Brand CI bridge: the Studio follows the workspace palette, typeface and
    corner-radius tokens instead of the old hardcoded black/white chrome. */
 .studio-editor {
@@ -2513,8 +2382,6 @@ function formatStamp(stamp: string): string {
   border-radius: var(--studio-radius-lg);
 }
 
-.studio-input,
-.studio-prefix-input,
 .studio-tagbox,
 .studio-small-btn,
 .studio-pill-btn,
@@ -2539,14 +2406,6 @@ function formatStamp(stamp: string): string {
   border-radius: var(--studio-radius);
 }
 
-.studio-input {
-  border-radius: var(--studio-radius) !important;
-}
-
-.studio-prefix-input > span {
-  border-radius: var(--studio-radius) 0 0 var(--studio-radius);
-}
-
 .studio-tag {
   border-color: var(--studio-accent-line);
   background: var(--studio-accent-wash);
@@ -2563,8 +2422,7 @@ function formatStamp(stamp: string): string {
   border-color: var(--studio-accent-line);
 }
 
-.studio-input:focus,
-.studio-prefix-input:focus-within,
+.studio-tagbox:focus-within,
 .studio-tagbox:focus-within {
   border-color: var(--studio-accent-line) !important;
   box-shadow: 0 0 0 2px var(--studio-accent-wash) !important;
@@ -2596,4 +2454,126 @@ function formatStamp(stamp: string): string {
 .studio-preview-article :deep(.markdown blockquote) {
   border-left-color: var(--studio-accent);
 }
+
+.studio-editor *,
+.studio-editor *::before,
+.studio-editor *::after {
+  border: 0 !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+
+.studio-editor .statuschip,
+.studio-editor .studio-count,
+.studio-editor .studio-tag,
+.studio-editor .studio-preview-tags span {
+  display: none !important;
+}
+
+.studio-editor .studio-cmdbar {
+  background: var(--surface) !important;
+}
+
+/* Floating Studio menus keep a soft shadow after the surface reset. */
+.studio-editor .studio-publish-menu,
+.studio-editor .studio-more-menu {
+  box-shadow: var(--shadow-lg) !important;
+}
+
+.studio-editor .studio-title-input {
+  line-height: 1.15 !important;
+}
+
+.studio-editor .studio-subtitle-input {
+  line-height: 1.5 !important;
+}
+
+.studio-editor .studio-textarea {
+  line-height: 1.7 !important;
+}
+
+/* Type scale: five design-system steps only. */
+.studio-editor {
+  font-size: var(--text-md);
+}
+
+.studio-editor button,
+.studio-editor label {
+  font-size: var(--text-sm) !important;
+}
+
+.studio-editor :is(
+  .studio-crumb,
+  .studio-crumb-sep,
+  .studio-save-state,
+  .studio-doc-meta,
+  .studio-url-state,
+  .studio-url-pill code,
+  .studio-metrics,
+  .studio-pane-head,
+  .studio-field-label,
+  .studio-counter,
+  .studio-menu-label,
+  .studio-btn-label,
+  .studio-count,
+  .studio-inspector-tab,
+  .studio-inspector-title p,
+  .studio-serif,
+  .studio-hero-empty,
+  .studio-seo-intro p,
+  .studio-serp-brand small,
+  .studio-serp-head,
+  .studio-preview-tags,
+  .studio-publish-option small,
+  small
+) {
+  font-size: var(--text-xs) !important;
+}
+
+.studio-editor :is(
+  .studio-subtitle-input,
+  .studio-preview-article,
+  .studio-preview-article p,
+  .studio-preview-article li,
+  .studio-preview-article blockquote,
+  .studio-preview-dek,
+  .studio-preview-article :deep(.markdown),
+  .studio-textarea,
+  .studio-serp-card p,
+  .studio-serp h4,
+  .studio-tag,
+  .studio-alert,
+  .studio-notice
+) {
+  font-size: var(--text-md) !important;
+}
+
+.studio-editor :is(
+  .studio-title-input,
+  .studio-preview-article h1,
+  .studio-preview-article :deep(.markdown h1)
+) {
+  font-size: var(--text-3xl) !important;
+  line-height: 1.15 !important;
+}
+
+.studio-editor :is(
+  .studio-inspector h3,
+  .studio-inspector-title h3,
+  .studio-seo-intro h3,
+  .studio-preview-article h2,
+  .studio-preview-article h3,
+  .studio-preview-article :deep(.markdown h2),
+  .studio-preview-article :deep(.markdown h3)
+) {
+  font-size: var(--text-lg) !important;
+  line-height: 1.35 !important;
+}
+
+.studio-editor .studio-tool.is-mono,
+.studio-editor .studio-publish-option strong,
+.studio-editor .studio-serp-brand strong {
+  font-size: var(--text-sm) !important;
+}
+
 </style>

@@ -170,3 +170,164 @@ async fn graph_errors_never_echo_the_page_token() {
     assert!(!error.contains("super-secret-token"), "{error}");
     assert!(error.contains("[redacted]"), "{error}");
 }
+
+// ---- Instagram / Threads publishing ----
+
+async fn social_get(
+    Path(id): Path<String>,
+    State(seen): State<Seen>,
+    axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
+) -> Json<Value> {
+    seen.lock().unwrap().push((format!("GET /{id}"), query));
+    match id.as_str() {
+        "page-1" => Json(json!({
+            "instagram_business_account": { "id": "ig-1", "username": "studio.channel" }
+        })),
+        "media-1" => Json(json!({ "permalink": "https://www.instagram.com/p/abc/" })),
+        "thread-container" => Json(json!({ "status": "FINISHED" })),
+        "thread-1" => Json(json!({ "permalink": "https://www.threads.com/@studio/post/thread-1" })),
+        _ => Json(json!({})),
+    }
+}
+
+async fn social_post(
+    Path((id, edge)): Path<(String, String)>,
+    State(seen): State<Seen>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Json<Value> {
+    seen.lock()
+        .unwrap()
+        .push((format!("POST /{id}/{edge}"), form));
+    match edge.as_str() {
+        "media" => Json(json!({ "id": "container-1" })),
+        "media_publish" => Json(json!({ "id": "media-1" })),
+        "threads" => Json(json!({ "id": "thread-container" })),
+        "threads_publish" => Json(json!({ "id": "thread-1" })),
+        _ => Json(json!({})),
+    }
+}
+
+async fn mock_social_graph() -> (String, Seen) {
+    let seen: Seen = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route("/{id}", axum::routing::get(social_get))
+        .route("/{id}/{edge}", post(social_post))
+        .with_state(seen.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), seen)
+}
+
+#[tokio::test]
+async fn resolves_the_pages_linked_instagram_business_account() {
+    let (base, _) = mock_social_graph().await;
+    let client = reqwest::Client::new();
+    let account = content_planner_server::social::fetch_instagram_business_account(
+        &client,
+        &base,
+        "page-1",
+        "page-token",
+    )
+    .await
+    .unwrap();
+    assert_eq!(account.id, "ig-1");
+    assert_eq!(account.username, "studio.channel");
+}
+
+#[tokio::test]
+async fn publishes_an_instagram_image_and_uses_the_permalink() {
+    let (base, seen) = mock_social_graph().await;
+    let client = reqwest::Client::new();
+    let result = content_planner_server::social::publish_instagram_image(
+        &client,
+        &base,
+        "ig-1",
+        "studio.channel",
+        "page-token",
+        "https://cdn.example.com/cover.jpg",
+        "Hello Instagram",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.platform, "instagram");
+    assert_eq!(result.external_id, "media-1");
+    assert_eq!(result.url, "https://www.instagram.com/p/abc/");
+
+    let seen = seen.lock().unwrap();
+    let (_, create) = seen
+        .iter()
+        .find(|(path, _)| path == "POST /ig-1/media")
+        .unwrap();
+    assert_eq!(create["image_url"], "https://cdn.example.com/cover.jpg");
+    assert_eq!(create["caption"], "Hello Instagram");
+    assert_eq!(create["access_token"], "page-token");
+    let (_, publish) = seen
+        .iter()
+        .find(|(path, _)| path == "POST /ig-1/media_publish")
+        .unwrap();
+    assert_eq!(publish["creation_id"], "container-1");
+}
+
+#[tokio::test]
+async fn publishes_a_threads_text_post() {
+    let (base, seen) = mock_social_graph().await;
+    let client = reqwest::Client::new();
+    let result = content_planner_server::social::publish_threads(
+        &client,
+        &base,
+        "threads-user",
+        "@studio",
+        "threads-token",
+        "Hello Threads",
+        None,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(result.platform, "threads");
+    assert_eq!(result.external_id, "thread-1");
+    assert_eq!(result.url, "https://www.threads.com/@studio/post/thread-1");
+
+    let seen = seen.lock().unwrap();
+    let (_, create) = seen
+        .iter()
+        .find(|(path, _)| path == "POST /threads-user/threads")
+        .unwrap();
+    assert_eq!(create["media_type"], "TEXT");
+    assert_eq!(create["text"], "Hello Threads");
+    let (_, publish) = seen
+        .iter()
+        .find(|(path, _)| path == "POST /threads-user/threads_publish")
+        .unwrap();
+    assert_eq!(publish["creation_id"], "thread-container");
+}
+
+#[tokio::test]
+async fn publishes_a_threads_image_after_the_container_is_ready() {
+    let (base, seen) = mock_social_graph().await;
+    let client = reqwest::Client::new();
+    content_planner_server::social::publish_threads(
+        &client,
+        &base,
+        "threads-user",
+        "@studio",
+        "threads-token",
+        "Hello image",
+        Some("https://cdn.example.com/cover.jpg"),
+    )
+    .await
+    .unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert!(seen.iter().any(|(path, _)| path == "GET /thread-container"));
+    let (_, create) = seen
+        .iter()
+        .find(|(path, _)| path == "POST /threads-user/threads")
+        .unwrap();
+    assert_eq!(create["media_type"], "IMAGE");
+    assert_eq!(create["image_url"], "https://cdn.example.com/cover.jpg");
+}

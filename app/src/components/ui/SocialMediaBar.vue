@@ -3,7 +3,7 @@
 // In default mode (popup: false): renders the inline bar (for backward-compatibility & tests).
 // In popup mode (popup: true): renders a sleek trigger button that opens an interactive Popup Modal.
 import { ref } from 'vue'
-import { usePlatforms } from '@/core/queries'
+import { useLive, usePlatforms } from '@/core/queries'
 import { activePlatforms, PLATFORMS, profileUrl, togglePlatform } from '@/core/platforms'
 import type { PlatformId } from '@/core/platforms'
 import { t } from '@/core/i18n'
@@ -17,10 +17,30 @@ withDefaults(
 
 const isOpen = ref(false)
 const { data: connections } = usePlatforms()
+const { data: live } = useLive()
 const loginFor = ref<PlatformId | null>(null)
 
 function connectionOf(id: PlatformId) {
+  if (id === 'instagram') {
+    const meta = connections.value?.find((c) => c.id === 'meta')
+    const ig = live.value?.accounts?.find((a) => a.platform === 'instagram')
+    if (meta?.status === 'connected' && ig) {
+      const username = (ig.username ?? '').replace(/^@/, '')
+      return {
+        ...meta,
+        id: 'instagram' as const,
+        status: 'connected',
+        handle: username ? `https://www.instagram.com/${username}` : meta.handle,
+        externalId: ig.id ?? meta.externalId,
+      }
+    }
+  }
   return connections.value?.find((c) => c.id === id) ?? null
+}
+
+function openLogin(id: PlatformId | null | undefined): void {
+  if (!id) return
+  loginFor.value = id === 'instagram' ? 'meta' : id
 }
 
 function statusOf(id: PlatformId): string {
@@ -56,7 +76,7 @@ function linkOf(id: PlatformId): string | null {
         <a class="socialname text-inherit cursor-pointer bg-transparent border-0 p-0 hover:underline w-auto" :href="linkOf(p.id) as string" target="_blank" rel="noopener noreferrer"
           :title="`${p.name} — ${t('social.openProfile')}`">{{ p.name }}</a>
         <button class="cursor-pointer text-inherit opacity-70 hover:opacity-100 bg-transparent border-0 pl-1.5 p-0 text-2xs font-bold w-auto flex-none inline-flex items-center" :aria-label="`${t('social.manage')} ${p.name}`"
-          :title="`${t('social.manage')} ${p.name}`" @click="loginFor = p.id">
+          :title="`${t('social.manage')} ${p.name}`" @click="openLogin(p.id)">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -64,12 +84,12 @@ function linkOf(id: PlatformId): string | null {
         </button>
       </template>
       <button v-else class="text-inherit cursor-pointer bg-transparent border-0 p-0 hover:underline w-auto flex-none" :title="`${p.name} — ${t('social.connect')}`"
-        @click="loginFor = p.id">
+        @click="openLogin(p.id)">
         {{ p.name }}
       </button>
     </div>
     <button v-if="activePlatforms.length" class="bg-surface border border-faint rounded-full cursor-pointer text-muted flex-none ml-auto px-[13px] py-[5px] text-sm font-semibold transition-colors hover:bg-accent hover:text-accent-ink hover:border-accent w-auto inline-flex items-center gap-1.5" :title="t('social.manageHint')"
-      @click="loginFor = activePlatforms[0] ?? null">
+      @click="openLogin(activePlatforms[0])">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <circle cx="12" cy="12" r="3" />
         <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -171,7 +191,7 @@ function linkOf(id: PlatformId): string | null {
                   class="text-xs font-semibold text-muted hover:text-ink p-1 cursor-pointer"
                   :aria-label="`${t('social.manage')} ${p.name}`"
                   :title="`${t('social.manage')} ${p.name}`"
-                  @click="loginFor = p.id"
+                  @click="openLogin(p.id)"
                 >
                   ⚙
                 </button>
@@ -181,7 +201,7 @@ function linkOf(id: PlatformId): string | null {
                 type="button"
                 class="text-[13.2px] font-semibold text-muted hover:text-ink px-2 py-0.5 rounded bg-wash border border-line/60 hover:bg-surface cursor-pointer transition"
                 :title="`${p.name} — ${t('social.connect')}`"
-                @click="loginFor = p.id"
+                @click="openLogin(p.id)"
               >
                 Connect
               </button>

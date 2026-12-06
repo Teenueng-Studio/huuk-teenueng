@@ -66,6 +66,15 @@ export async function logout(): Promise<void> {
   await api.logout().catch(() => undefined)
 }
 
+/** Browser sign-out that also ends the Zitadel SSO session. */
+export async function globalLogout(): Promise<void> {
+  clearSession()
+  await api.logout().catch(() => undefined)
+  if (typeof window !== 'undefined') {
+    window.location.assign('/api/auth/oidc/logout')
+  }
+}
+
 export async function logoutAll(): Promise<void> {
   clearSession()
   await api.logoutAll().catch(() => undefined)

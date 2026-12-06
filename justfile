@@ -52,6 +52,14 @@ test-server:
 test-app:
     cd app && bun run test
 
+# Seed the 2-year demo workspace for thontrapoowadol@gmail.com
+seed-thont:
+    bun ops/scripts/seed-thont.mjs seed --reset
+
+# Backdate the demo workspace snapshot (stop the server first)
+enrich-thont:
+    bun ops/scripts/seed-thont.mjs enrich
+
 # Production builds (release server binary + built SPA)
 build:
     cargo build --release --manifest-path server/Cargo.toml

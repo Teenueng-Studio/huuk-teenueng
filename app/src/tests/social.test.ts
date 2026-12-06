@@ -19,4 +19,21 @@ describe('Meta Facebook publishing (mock)', () => {
     await expect(api.publishContentSocial('c-welcome', { platform: 'facebook', message: 'x'.repeat(60001) }))
       .rejects.toThrow(/message/)
   })
+
+  it('publishes to Threads once connected', async () => {
+    await api.connectPlatform('threads', '@studio')
+    const result = await api.publishContentSocial('c-welcome', {
+      platform: 'threads',
+      message: 'Hello Threads',
+    })
+    expect(result.platform).toBe('threads')
+    expect(result.url).toContain('threads.com')
+  })
+
+  it('requires a hero image before publishing to Instagram', async () => {
+    await expect(api.publishContentSocial('c-welcome', {
+      platform: 'instagram',
+      message: 'Hello Instagram',
+    })).rejects.toThrow(/hero image/)
+  })
 })
