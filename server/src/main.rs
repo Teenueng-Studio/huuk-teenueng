@@ -220,6 +220,11 @@ async fn main() {
     } else {
         println!("OAuth    : real mode for {}", providers.join(", "));
     }
+    if state.read().await.composio.configured() {
+        println!("Composio : configured (social connections use Composio Connect Links)");
+    } else {
+        println!("Composio : not configured (set COMPOSIO_API_KEY for social connections)");
+    }
     match content_planner_server::static_dir() {
         Some(dir) if dir.is_dir() => println!("Web      : serving {}", dir.display()),
         Some(dir) => eprintln!(

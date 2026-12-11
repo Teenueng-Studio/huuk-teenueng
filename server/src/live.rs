@@ -735,7 +735,238 @@ async fn upgrade_legacy_token(
 
 /// Refreshes one workspace's Meta mirror. Never holds the store lock across
 /// network I/O: reads what it needs, fetches, then writes the result back.
+/// Replaces only the refreshed platform's rows, keeping every other platform's
+/// posts/accounts that were fetched by an earlier sync.
+fn merge_platform(previous: LiveData, fetched: LiveData, replaced: &[&str]) -> LiveData {
+    let mut posts: Vec<LivePost> = previous
+        .posts
+        .into_iter()
+        .filter(|post| !replaced.contains(&post.platform.as_str()))
+        .collect();
+    let mut accounts: Vec<LiveAccount> = previous
+        .accounts
+        .into_iter()
+        .filter(|account| !replaced.contains(&account.platform.as_str()))
+        .collect();
+    posts.extend(fetched.posts);
+    accounts.extend(fetched.accounts);
+    posts.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    posts.truncate(KEEP_LIMIT * 2);
+    LiveData {
+        fetched_at: fetched.fetched_at.or(previous.fetched_at),
+        accounts,
+        posts,
+        error: fetched.error,
+    }
+}
+
+struct ComposioMetaPlan {
+    settings: crate::composio::ComposioSettings,
+    owner: String,
+    facebook: Option<(String, String)>,
+    instagram: Option<String>,
+}
+
+/// Returns a plan when this workspace's Meta connection is Composio-backed.
+async fn composio_meta_plan(state: &AppState, workspace_id: &str) -> Option<ComposioMetaPlan> {
+    let store = state.read().await;
+    if !store.composio.configured() {
+        return None;
+    }
+    let workspace = store.workspace(workspace_id)?;
+    let connection = workspace
+        .connections
+        .iter()
+        .find(|c| c.id == "meta" && c.has_active_composio())?;
+    let facebook = connection
+        .active_composio_account("facebook")
+        .map(|account| {
+            (
+                account.connected_account_id.clone(),
+                account.external_id.clone(),
+            )
+        });
+    let instagram = connection
+        .active_composio_account("instagram")
+        .map(|account| account.connected_account_id.clone());
+    Some(ComposioMetaPlan {
+        settings: store.composio.clone(),
+        owner: crate::composio::owner_id(workspace_id),
+        facebook,
+        instagram,
+    })
+}
+
+async fn composio_proxy_get(
+    settings: &crate::composio::ComposioSettings,
+    owner: &str,
+    account_id: &str,
+    endpoint: &str,
+) -> Result<Value, String> {
+    settings
+        .proxy(owner, account_id, endpoint, "GET", None)
+        .await
+}
+
+/// Fetches the Facebook Page + linked Instagram content through Composio.
+async fn refresh_meta_composio(
+    state: &AppState,
+    workspace_id: &str,
+    plan: ComposioMetaPlan,
+) -> Result<LiveData, String> {
+    let fetched_at = now_secs();
+    let mut accounts: Vec<LiveAccount> = Vec::new();
+    let mut posts: Vec<LivePost> = Vec::new();
+    let mut partial_errors: Vec<String> = Vec::new();
+
+    let page_fields = "id,name,fan_count,followers_count,link";
+    if let Some((account_id, page_id)) = plan.facebook.as_ref() {
+        if page_id.is_empty() {
+            partial_errors.push("Facebook Page id is missing; press Sync again".into());
+        } else {
+            let page = match composio_proxy_get(
+                &plan.settings,
+                &plan.owner,
+                account_id,
+                &format!("v26.0/{page_id}?fields={page_fields}"),
+            )
+            .await
+            {
+                Ok(page) => page,
+                Err(_) => composio_proxy_get(
+                    &plan.settings,
+                    &plan.owner,
+                    account_id,
+                    &format!("{page_id}?fields={page_fields}"),
+                )
+                .await
+                .map_err(|error| format!("facebook page lookup failed: {error}"))?,
+            };
+            let parsed = parse_page(&page);
+            if !parsed.id.is_empty() {
+                accounts.push(parsed);
+            }
+            // The Graph feed needs a Page access token; the Facebook toolkit
+            // swaps the user token for the Page token internally.
+            match plan
+                .settings
+                .execute(
+                    "FACEBOOK_GET_PAGE_POSTS",
+                    &plan.owner,
+                    account_id,
+                    serde_json::json!({
+                        "page_id": page_id,
+                        "limit": 50,
+                        "fields": "id,message,created_time,permalink_url,full_picture,attachments{media_type,title,unshimmed_url,url},shares,likes.summary(true),comments.summary(true)"
+                    }),
+                )
+                .await
+            {
+                Ok(body) => {
+                    let rows = crate::composio::find_array(&body, "data", 3)
+                        .or_else(|| body.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    for row in rows.iter().take(KEEP_LIMIT) {
+                        if let Some(post) = parse_fb_post(row, fetched_at) {
+                            posts.push(post);
+                        }
+                    }
+                }
+                Err(error) => partial_errors.push(format!("facebook posts: {error}")),
+            }
+        }
+    } else {
+        partial_errors.push("connect a Facebook Page to mirror Page posts".into());
+    }
+
+    if let Some(account_id) = plan.instagram.as_ref() {
+        match composio_proxy_get(
+            &plan.settings,
+            &plan.owner,
+            account_id,
+            "me?fields=id,username,followers_count,media_count",
+        )
+        .await
+        {
+            Ok(body) => {
+                accounts.push(LiveAccount {
+                    platform: "instagram".into(),
+                    id: str_of(&body, "id").to_string(),
+                    username: str_of(&body, "username")
+                        .trim_start_matches('@')
+                        .to_string(),
+                    followers: as_u64(body.get("followers_count")),
+                    posts: as_u64(body.get("media_count")),
+                    ..LiveAccount::default()
+                });
+            }
+            Err(error) => partial_errors.push(format!("instagram profile: {error}")),
+        }
+        match composio_proxy_get(
+            &plan.settings,
+            &plan.owner,
+            account_id,
+            "me/media?fields=id,caption,media_type,media_product_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count&limit=50",
+        )
+        .await
+        {
+            Ok(body) => {
+                if let Some(rows) = body.get("data").and_then(Value::as_array) {
+                    for row in rows.iter().take(KEEP_LIMIT) {
+                        if let Some(post) = parse_ig_media(row, fetched_at) {
+                            posts.push(post);
+                        }
+                    }
+                }
+            }
+            Err(error) => partial_errors.push(format!("instagram media: {error}")),
+        }
+    }
+
+    let live = LiveData {
+        fetched_at: Some(fetched_at),
+        accounts,
+        posts,
+        error: partial_errors.join("; "),
+    };
+    let merged = {
+        let mut store = state.write().await;
+        if let Some(workspace) = store.workspace_mut(workspace_id) {
+            let merged = merge_platform(workspace.live.clone(), live, &["meta", "instagram"]);
+            let media_count = merged
+                .accounts
+                .iter()
+                .find(|account| account.platform == "instagram")
+                .map(|account| account.posts.min(u32::MAX as u64) as u32);
+            workspace.live = merged.clone();
+            if let Some(connection) = workspace.connections.iter_mut().find(|c| c.id == "meta") {
+                connection.last_sync = Some(crate::store::stamp());
+                if let Some(count) = media_count {
+                    connection.media_count = count;
+                }
+            }
+            merged
+        } else {
+            LiveData::default()
+        }
+    };
+    tracing::info!(
+        workspace = %workspace_id,
+        posts = merged.posts.len(),
+        accounts = merged.accounts.len(),
+        "live mirror refreshed via composio"
+    );
+    crate::realtime::bump();
+    Ok(merged)
+}
+
 pub async fn refresh_workspace(state: &AppState, workspace_id: &str) -> Result<LiveData, String> {
+    // Composio-backed connections carry references, not tokens. Refresh them
+    // through Proxy Execute so the existing Graph parsers keep working.
+    if let Some(plan) = composio_meta_plan(state, workspace_id).await {
+        return refresh_meta_composio(state, workspace_id, plan).await;
+    }
     let (oauth, token, page_id, previous) = {
         let mut store = state.write().await;
         let Some(workspace) = store.workspace(workspace_id) else {
@@ -792,32 +1023,40 @@ pub async fn refresh_workspace(state: &AppState, workspace_id: &str) -> Result<L
 
     match fetched {
         Ok(live) => {
-            let mut store = state.write().await;
-            if let Some(workspace) = store.workspace_mut(workspace_id) {
-                let media_count = live
-                    .accounts
-                    .iter()
-                    .find(|account| account.platform == "instagram" && account.posts > 0)
-                    .map(|account| account.posts.min(u32::MAX as u64) as u32);
-                workspace.live = live.clone();
-                if let Some(connection) = workspace.connections.iter_mut().find(|c| c.id == "meta")
-                {
-                    connection.last_sync = Some(crate::store::stamp());
-                    // The feed is paginated/capped; never report the fetched
-                    // page size as the account's total media count.
-                    if let Some(count) = media_count {
-                        connection.media_count = count;
+            let merged = {
+                let mut store = state.write().await;
+                if let Some(workspace) = store.workspace_mut(workspace_id) {
+                    let merged =
+                        merge_platform(workspace.live.clone(), live, &["meta", "instagram"]);
+                    let media_count = merged
+                        .accounts
+                        .iter()
+                        .find(|account| account.platform == "instagram" && account.posts > 0)
+                        .map(|account| account.posts.min(u32::MAX as u64) as u32);
+                    workspace.live = merged.clone();
+                    if let Some(connection) =
+                        workspace.connections.iter_mut().find(|c| c.id == "meta")
+                    {
+                        connection.last_sync = Some(crate::store::stamp());
+                        // The feed is paginated/capped; never report the fetched
+                        // page size as the account's total media count.
+                        if let Some(count) = media_count {
+                            connection.media_count = count;
+                        }
                     }
+                    merged
+                } else {
+                    LiveData::default()
                 }
-            }
+            };
             tracing::info!(
                 workspace = %workspace_id,
-                posts = live.posts.len(),
-                accounts = live.accounts.len(),
+                posts = merged.posts.len(),
+                accounts = merged.accounts.len(),
                 "live mirror refreshed"
             );
             crate::realtime::bump();
-            Ok(live)
+            Ok(merged)
         }
         Err(error) => {
             tracing::warn!(workspace = %workspace_id, %error, "live refresh failed");
@@ -833,6 +1072,411 @@ pub async fn refresh_workspace(state: &AppState, workspace_id: &str) -> Result<L
 /// Background refresh: every `LIVE_REFRESH_MIN` minutes (default 30, 0
 /// disables), refresh each workspace that has a connected Meta login with a
 /// stored token. Failures are logged and retried on the next tick.
+fn find_u64(value: &Value, key: &str, depth: usize) -> u64 {
+    if depth == 0 {
+        return 0;
+    }
+    match value {
+        Value::Object(map) => map.get(key).map_or_else(
+            || {
+                map.values()
+                    .map(|inner| find_u64(inner, key, depth - 1))
+                    .find(|v| *v > 0)
+                    .unwrap_or(0)
+            },
+            |found| {
+                found
+                    .as_u64()
+                    .or_else(|| found.as_str().and_then(|text| text.parse().ok()))
+                    .unwrap_or(0)
+            },
+        ),
+        Value::Array(items) => items
+            .iter()
+            .map(|inner| find_u64(inner, key, depth - 1))
+            .find(|v| *v > 0)
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn find_i64(value: &Value, key: &str, depth: usize) -> i64 {
+    if depth == 0 {
+        return 0;
+    }
+    match value {
+        Value::Object(map) => map.get(key).map_or_else(
+            || {
+                map.values()
+                    .map(|inner| find_i64(inner, key, depth - 1))
+                    .find(|v| *v > 0)
+                    .unwrap_or(0)
+            },
+            |found| {
+                found
+                    .as_i64()
+                    .or_else(|| found.as_str().and_then(|text| text.parse().ok()))
+                    .unwrap_or(0)
+            },
+        ),
+        Value::Array(items) => items
+            .iter()
+            .map(|inner| find_i64(inner, key, depth - 1))
+            .find(|v| *v > 0)
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn unix_to_iso(seconds: i64) -> String {
+    if seconds <= 0 {
+        return String::new();
+    }
+    chrono::DateTime::from_timestamp(seconds, 0)
+        .map(|at| at.to_rfc3339())
+        .unwrap_or_default()
+}
+
+/// Refreshes Threads, YouTube or TikTok through Composio tools and merges the
+/// result into the workspace mirror.
+async fn refresh_other_composio(
+    state: &AppState,
+    workspace_id: &str,
+    platform: &str,
+) -> Result<LiveData, String> {
+    let (settings, owner, account_id, previous) = {
+        let store = state.read().await;
+        if !store.composio.configured() {
+            return Err("connect this platform with Composio first".into());
+        }
+        let workspace = store
+            .workspace(workspace_id)
+            .ok_or_else(|| "workspace not found".to_string())?;
+        let connection = workspace
+            .connections
+            .iter()
+            .find(|connection| connection.id == platform)
+            .ok_or_else(|| "connect this platform first".to_string())?;
+        let account = connection
+            .active_composio_account(platform)
+            .ok_or_else(|| "reconnect this platform to grant access".to_string())?;
+        (
+            store.composio.clone(),
+            crate::composio::owner_id(workspace_id),
+            account.connected_account_id.clone(),
+            workspace.live.clone(),
+        )
+    };
+
+    let fetched_at = now_secs();
+    let mut posts: Vec<LivePost> = Vec::new();
+    let mut accounts: Vec<LiveAccount> = Vec::new();
+    let mut error = String::new();
+
+    match platform {
+        "threads" => {
+            let profile = settings
+                .execute(
+                    "THREADS_GET_MY_PROFILE",
+                    &owner,
+                    &account_id,
+                    serde_json::json!({}),
+                )
+                .await;
+            let profile = profile.unwrap_or(Value::Null);
+            let username = crate::composio::find_string(&profile, "username", 4)
+                .unwrap_or_default()
+                .trim_start_matches('@')
+                .to_string();
+            let id = crate::composio::find_string(&profile, "id", 4)
+                .unwrap_or_default()
+                .to_string();
+            let result = settings
+                .execute(
+                    "THREADS_LIST_MY_POSTS",
+                    &owner,
+                    &account_id,
+                    serde_json::json!({
+                        "limit": 50,
+                        "user_id": "me",
+                        "fields": ["id", "text", "timestamp", "media_type", "permalink", "media_url", "thumbnail_url"]
+                    }),
+                )
+                .await;
+            match result {
+                Ok(data) => {
+                    let rows = crate::composio::find_array(&data, "data", 4)
+                        .or_else(|| data.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    for row in &rows {
+                        let Some(id) = crate::composio::find_string(row, "id", 2) else {
+                            continue;
+                        };
+                        let media_type =
+                            crate::composio::find_string(row, "media_type", 2).unwrap_or_default();
+                        let kind = match media_type {
+                            "IMAGE" => "photo",
+                            "VIDEO" => "video",
+                            "CAROUSEL" => "carousel",
+                            _ => "post",
+                        };
+                        let media_url =
+                            crate::composio::find_string(row, "media_url", 2).unwrap_or_default();
+                        posts.push(LivePost {
+                            id: id.to_string(),
+                            platform: "threads".into(),
+                            kind: kind.into(),
+                            caption: crate::composio::find_string(row, "text", 2)
+                                .unwrap_or_default()
+                                .to_string(),
+                            media_url: media_url.to_string(),
+                            thumbnail_url: crate::composio::find_string(row, "thumbnail_url", 2)
+                                .unwrap_or(media_url)
+                                .to_string(),
+                            permalink: crate::composio::find_string(row, "permalink", 2)
+                                .unwrap_or_default()
+                                .to_string(),
+                            created_at: crate::composio::find_string(row, "timestamp", 2)
+                                .unwrap_or_default()
+                                .to_string(),
+                            views: find_u64(row, "views", 3),
+                            likes: find_u64(row, "likes", 3),
+                            comments: find_u64(row, "replies", 3),
+                            shares: find_u64(row, "reposts", 3),
+                            fetched_at,
+                            ..LivePost::default()
+                        });
+                    }
+                    accounts.push(LiveAccount {
+                        platform: "threads".into(),
+                        id,
+                        username,
+                        posts: posts.len() as u64,
+                        ..LiveAccount::default()
+                    });
+                }
+                Err(reason) => error = format!("threads posts: {reason}"),
+            }
+        }
+        "youtube" => {
+            match settings
+                .execute(
+                    "YOUTUBE_LIST_CHANNEL_VIDEOS",
+                    &owner,
+                    &account_id,
+                    serde_json::json!({
+                        "mine": true,
+                        "part": "snippet,contentDetails",
+                        "maxResults": 50
+                    }),
+                )
+                .await
+            {
+                Ok(data) => {
+                    let rows = crate::composio::find_array(&data, "items", 3)
+                        .or_else(|| data.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    for row in &rows {
+                        let video_id =
+                            crate::composio::path_string(row, &["contentDetails", "videoId"])
+                                .or_else(|| {
+                                    crate::composio::path_string(
+                                        row,
+                                        &["snippet", "resourceId", "videoId"],
+                                    )
+                                })
+                                .or_else(|| crate::composio::find_string(row, "videoId", 3))
+                                .unwrap_or_default();
+                        if video_id.is_empty() {
+                            continue;
+                        }
+                        let title = crate::composio::path_string(row, &["snippet", "title"])
+                            .unwrap_or_default();
+                        let description =
+                            crate::composio::path_string(row, &["snippet", "description"])
+                                .unwrap_or_default();
+                        let thumbnail = crate::composio::path_string(
+                            row,
+                            &["snippet", "thumbnails", "high", "url"],
+                        )
+                        .or_else(|| {
+                            crate::composio::path_string(
+                                row,
+                                &["snippet", "thumbnails", "default", "url"],
+                            )
+                        })
+                        .unwrap_or_default();
+                        posts.push(LivePost {
+                            id: video_id.to_string(),
+                            platform: "youtube".into(),
+                            kind: "video".into(),
+                            caption: if description.is_empty() {
+                                title.to_string()
+                            } else {
+                                format!("{title}\n\n{description}")
+                            },
+                            media_url: String::new(),
+                            thumbnail_url: thumbnail.to_string(),
+                            permalink: format!("https://www.youtube.com/watch?v={video_id}"),
+                            created_at: crate::composio::path_string(
+                                row,
+                                &["snippet", "publishedAt"],
+                            )
+                            .unwrap_or_default()
+                            .to_string(),
+                            fetched_at,
+                            ..LivePost::default()
+                        });
+                    }
+                    accounts.push(LiveAccount {
+                        platform: "youtube".into(),
+                        id: String::new(),
+                        username: String::new(),
+                        posts: posts.len() as u64,
+                        ..LiveAccount::default()
+                    });
+                }
+                Err(reason) => error = format!("youtube videos: {reason}"),
+            }
+        }
+        "tiktok" => {
+            let profile = settings
+                .execute(
+                    "TIKTOK_GET_USER_STATS",
+                    &owner,
+                    &account_id,
+                    serde_json::json!({
+                        "fields": ["open_id", "username", "display_name", "follower_count", "video_count"]
+                    }),
+                )
+                .await
+                .unwrap_or(Value::Null);
+            let username = crate::composio::find_string(&profile, "username", 5)
+                .unwrap_or_default()
+                .to_string();
+            let followers = find_u64(&profile, "follower_count", 5);
+            let video_count = find_u64(&profile, "video_count", 5);
+            match settings
+                .execute(
+                    "TIKTOK_LIST_VIDEOS",
+                    &owner,
+                    &account_id,
+                    serde_json::json!({ "max_count": 20 }),
+                )
+                .await
+            {
+                Ok(data) => {
+                    let rows = crate::composio::find_array(&data, "videos", 5)
+                        .or_else(|| crate::composio::find_array(&data, "data", 4))
+                        .or_else(|| data.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    for row in &rows {
+                        let id = crate::composio::find_string(row, "id", 3).unwrap_or_default();
+                        if id.is_empty() {
+                            continue;
+                        }
+                        let title = crate::composio::find_string(row, "title", 3)
+                            .or_else(|| crate::composio::find_string(row, "video_description", 3))
+                            .unwrap_or_default();
+                        let created_at = unix_to_iso(find_i64(row, "create_time", 4));
+                        posts.push(LivePost {
+                            id: id.to_string(),
+                            platform: "tiktok".into(),
+                            kind: "video".into(),
+                            caption: title.to_string(),
+                            media_url: String::new(),
+                            thumbnail_url: crate::composio::find_string(row, "cover_image_url", 3)
+                                .unwrap_or_default()
+                                .to_string(),
+                            permalink: crate::composio::find_string(row, "share_url", 3)
+                                .unwrap_or_default()
+                                .to_string(),
+                            created_at,
+                            likes: find_u64(row, "like_count", 3),
+                            comments: find_u64(row, "comment_count", 3),
+                            shares: find_u64(row, "share_count", 3),
+                            views: find_u64(row, "view_count", 3),
+                            fetched_at,
+                            ..LivePost::default()
+                        });
+                    }
+                    accounts.push(LiveAccount {
+                        platform: "tiktok".into(),
+                        id: String::new(),
+                        username,
+                        followers,
+                        posts: if video_count > 0 {
+                            video_count
+                        } else {
+                            posts.len() as u64
+                        },
+                        ..LiveAccount::default()
+                    });
+                }
+                Err(reason) => error = format!("tiktok videos: {reason}"),
+            }
+        }
+        other => return Err(format!("live sync is not supported for {other}")),
+    }
+
+    let merged = {
+        let mut store = state.write().await;
+        if let Some(workspace) = store.workspace_mut(workspace_id) {
+            let merged = merge_platform(
+                previous,
+                LiveData {
+                    fetched_at: Some(fetched_at),
+                    accounts,
+                    posts,
+                    error,
+                },
+                &[platform],
+            );
+            workspace.live = merged.clone();
+            if let Some(connection) = workspace
+                .connections
+                .iter_mut()
+                .find(|connection| connection.id == platform)
+            {
+                connection.last_sync = Some(crate::store::stamp());
+                connection.media_count = merged
+                    .posts
+                    .iter()
+                    .filter(|post| post.platform == platform)
+                    .count()
+                    .min(u32::MAX as usize) as u32;
+            }
+            merged
+        } else {
+            LiveData::default()
+        }
+    };
+    tracing::info!(
+        workspace = %workspace_id,
+        platform,
+        posts = merged.posts.len(),
+        "live mirror refreshed via composio"
+    );
+    crate::realtime::bump();
+    Ok(merged)
+}
+
+/// Refreshes the requested platform; Meta also mirrors the linked Instagram.
+pub async fn refresh_platform(
+    state: &AppState,
+    workspace_id: &str,
+    platform: &str,
+) -> Result<LiveData, String> {
+    if platform == "meta" {
+        refresh_workspace(state, workspace_id).await
+    } else {
+        refresh_other_composio(state, workspace_id, platform).await
+    }
+}
+
 pub fn spawn_refresh_loop(state: AppState) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         let minutes = std::env::var("LIVE_REFRESH_MIN")
@@ -865,7 +1509,15 @@ pub fn spawn_refresh_loop(state: AppState) -> tokio::task::JoinHandle<()> {
                 // one needs a reconnect, and warning about it every tick would
                 // just be noise.
                 ids.into_iter()
-                    .filter(|id| store.platform_token(id, "meta").is_some())
+                    .filter(|id| {
+                        let has_composio = store
+                            .workspace(id)
+                            .and_then(|workspace| {
+                                workspace.connections.iter().find(|c| c.id == "meta")
+                            })
+                            .is_some_and(|connection| connection.has_active_composio());
+                        has_composio || store.platform_token(id, "meta").is_some()
+                    })
                     .collect()
             };
             for id in workspace_ids {

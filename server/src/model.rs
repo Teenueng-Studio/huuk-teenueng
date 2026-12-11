@@ -321,6 +321,109 @@ pub struct PlatformConnection {
     pub last_sync: Option<String>,
     pub media_count: u32,
     pub note: String,
+    /// "composio" once the slot is backed by a Composio account; empty for
+    /// legacy direct-OAuth connections and the demo seed.
+    #[serde(default)]
+    pub provider: String,
+    /// Non-secret Composio account references. A Meta slot holds two
+    /// (Facebook Page + Instagram); the other platforms hold one.
+    #[serde(default)]
+    pub composio_accounts: Vec<ComposioConnection>,
+}
+
+/// One Composio connected account attached to a Huuk platform slot. Contains
+/// only references and display metadata — never OAuth tokens.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(
+    export,
+    export_to = "../../app/src/api/types/",
+    rename_all = "camelCase"
+)]
+pub struct ComposioConnection {
+    pub toolkit: String,
+    pub connected_account_id: String,
+    pub status: String,
+    pub handle: String,
+    pub external_id: String,
+    pub connected_at: String,
+}
+
+impl PlatformConnection {
+    pub fn composio_account(&self, toolkit: &str) -> Option<&ComposioConnection> {
+        self.composio_accounts
+            .iter()
+            .find(|account| account.toolkit == toolkit)
+    }
+
+    /// Inserts or replaces the account for its toolkit, then refreshes the
+    /// aggregate fields the UI reads.
+    pub fn set_composio_account(&mut self, account: ComposioConnection) {
+        if let Some(existing) = self
+            .composio_accounts
+            .iter_mut()
+            .find(|existing| existing.toolkit == account.toolkit)
+        {
+            *existing = account;
+        } else {
+            self.composio_accounts.push(account);
+        }
+        self.aggregate_composio();
+    }
+
+    pub fn remove_composio_account(&mut self, toolkit: &str) {
+        self.composio_accounts
+            .retain(|account| account.toolkit != toolkit);
+        self.aggregate_composio();
+    }
+
+    pub fn active_composio_account(&self, toolkit: &str) -> Option<&ComposioConnection> {
+        self.composio_account(toolkit)
+            .filter(|account| account.status.eq_ignore_ascii_case("ACTIVE"))
+    }
+
+    pub fn has_active_composio(&self) -> bool {
+        self.composio_accounts
+            .iter()
+            .any(|account| account.status.eq_ignore_ascii_case("ACTIVE"))
+    }
+
+    /// Recomputes the wire-facing summary from the Composio references.
+    pub fn aggregate_composio(&mut self) {
+        if self.composio_accounts.is_empty() {
+            return;
+        }
+        self.provider = "composio".into();
+        self.status = if self
+            .composio_accounts
+            .iter()
+            .any(|account| account.status.eq_ignore_ascii_case("ACTIVE"))
+        {
+            "connected".into()
+        } else {
+            "disconnected".into()
+        };
+        let preferred = self
+            .composio_account("facebook")
+            .or_else(|| self.composio_account("instagram"))
+            .or_else(|| self.composio_accounts.first())
+            .map(|account| (account.handle.clone(), account.external_id.clone()));
+        if let Some((handle, external_id)) = preferred {
+            if !handle.is_empty() {
+                self.handle = handle;
+            }
+            if !external_id.is_empty() {
+                self.external_id = external_id;
+            }
+        }
+        self.scopes = self
+            .composio_accounts
+            .iter()
+            .map(|account| account.toolkit.clone())
+            .collect();
+        self.token_type = "composio".into();
+        self.expires_at = None;
+    }
 }
 
 /// One post mirrored from a connected platform. Read-only: refreshed by sync

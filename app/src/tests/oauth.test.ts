@@ -11,10 +11,17 @@ describe('safeAuthorizeUrl', () => {
     )
     expect(safeAuthorizeUrl('https://www.tiktok.com/v2/auth/authorize/')).toContain('tiktok.com')
     expect(safeAuthorizeUrl('https://threads.com/oauth/authorize?client_id=1')).toContain('threads.com')
+    expect(safeAuthorizeUrl('https://backend.composio.dev/api/v3/s/link')).toContain(
+      'backend.composio.dev',
+    )
+    expect(safeAuthorizeUrl('https://connect.composio.dev/link/abc')).toContain(
+      'connect.composio.dev',
+    )
   })
 
   it('rejects other hosts, plain http, and non-URLs', () => {
     expect(safeAuthorizeUrl('https://evil.example.com/oauth')).toBeNull()
+    expect(safeAuthorizeUrl('https://composio.dev.evil.example/link')).toBeNull()
     expect(safeAuthorizeUrl('http://www.facebook.com/oauth')).toBeNull()
     expect(safeAuthorizeUrl('javascript:alert(1)')).toBeNull()
     expect(safeAuthorizeUrl('not a url')).toBeNull()

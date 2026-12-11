@@ -21,7 +21,9 @@ export function safeAuthorizeUrl(raw: string): string | null {
   try {
     const url = new URL(raw)
     if (url.protocol !== 'https:') return null
-    if (!ALLOWED_OAUTH_HOSTS.some((host) => url.hostname === host)) return null
+    const composioHost =
+      url.hostname === 'composio.dev' || url.hostname.endsWith('.composio.dev')
+    if (!composioHost && !ALLOWED_OAUTH_HOSTS.some((host) => url.hostname === host)) return null
     return url.toString()
   } catch {
     return null

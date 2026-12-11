@@ -1,28 +1,37 @@
 # Social publishing (Facebook, Instagram, Threads)
 
 The publish action posts the current content to a connected channel without
-changing the CMS status. Facebook and Instagram use the workspace's Meta Page
-connection; Threads uses its own OAuth connection.
+changing the CMS status. When `COMPOSIO_API_KEY` is set, connections and
+provider calls go through Composio: Huuk stores only the connected-account
+reference, and provider tokens never reach the app. Without Composio, the
+legacy direct Meta/Threads OAuth path still works.
 
-| Destination | Credential / connection | Notes |
+| Destination | Composio toolkit | Notes |
 |---|---|---|
-| Facebook Page | `meta` Page token | Text + optional link |
-| Instagram | `meta` Page token + linked business account | Single-image post using the content hero image |
-| Threads | `threads` user token | Text + optional link/image, 500-character limit |
+| Facebook Page | `facebook` | Text, link, or photo post using the content hero image |
+| Instagram | `instagram` | Single-image post using the content hero image |
+| Threads | `threads` | Text + optional link/image, 500-character limit |
 
 ## Requirements
 
 - Account plan: `agency`, `business`, or `enterprise`
 - Permission: `content.publish`
-- Facebook/Instagram: a connected Meta Page; Instagram requires the Page's
-  linked Instagram **business/creator** account and `instagram_content_publish`
-  (App Review for non-testers; set `META_INSTAGRAM_PUBLISH=1` after approval so the
-  Meta OAuth URL requests it)
-- Threads: `THREADS_APP_ID` / `THREADS_APP_SECRET`, the Threads app's
-  `threads_basic` + `threads_content_publish` permissions, and a connected
-  Threads account
+- `COMPOSIO_API_KEY` with Auth Configs for `facebook`, `instagram`, and
+  `threads` (Facebook/Instagram/YouTube use Composio-managed OAuth; Threads
+  requires your own Threads app credentials inside the Composio Auth Config)
+- Connect the platforms from the Connections screen (Composio Connect Link)
 - Instagram: content must have a public HTTPS `heroImageUrl`
 - Threads: text is limited to 500 characters; Instagram captions to 2,200
+
+## Composio publishing flow
+
+- Facebook: `FACEBOOK_CREATE_POST` or `FACEBOOK_CREATE_PHOTO_POST`
+- Instagram: `INSTAGRAM_CREATE_MEDIA_CONTAINER` then
+  `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`
+- Threads: `THREADS_CREATE_AND_SHARE_POST`
+
+The scheduler uses the same Composio path. No provider token is written to the
+snapshot; disconnecting revokes the Composio connected account.
 
 ## Endpoint
 

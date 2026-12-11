@@ -4604,9 +4604,9 @@ pub async fn list_platforms(
     let views = connections
         .into_iter()
         .map(|connection| ConnectionView {
-            has_token: workspace_id
-                .as_deref()
-                .is_some_and(|ws| store.has_platform_token(ws, &connection.id)),
+            has_token: workspace_id.as_deref().is_some_and(|ws| {
+                store.has_platform_token(ws, &connection.id) || connection.has_active_composio()
+            }),
             connection,
         })
         .collect();
@@ -4688,6 +4688,11 @@ pub async fn connect_platform(
     ensure_workspace_owner(&store, &headers, &ws_id)?;
     let provider =
         crate::oauth::provider(&id).ok_or_else(|| ApiError::not_found("platform not found"))?;
+    if store.composio.configured() {
+        return Err(ApiError::bad_request(
+            "this platform uses Composio — start it from the platform connect button",
+        ));
+    }
     if store.oauth.configured(provider) {
         return Err(ApiError::bad_request(
             "this platform uses the OAuth redirect flow — start it from the platform login page",
@@ -4732,49 +4737,68 @@ pub async fn disconnect_platform(
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<PlatformConnection>, ApiError> {
-    let mut store = s.write().await;
-    require_perm(&mut store, &headers, "platforms.manage")?;
-    let ws_id = active_workspace_id(&store, &headers)?;
-    ensure_workspace_owner(&store, &headers, &ws_id)?;
-    let connection = {
-        let workspace = store
-            .workspace_mut(&ws_id)
-            .ok_or_else(|| ApiError::not_found("workspace not found"))?;
-        // Write access must not survive a disconnect/reconnect: the next
-        // account needs its own explicit opt-in.
-        workspace.ads_manage = false;
-        let c = workspace
-            .connections
-            .iter_mut()
-            .find(|c| c.id == id)
-            .ok_or_else(|| ApiError::not_found("platform not found"))?;
-        c.status = "disconnected".into();
-        c.token_type = "—".into();
-        c.expires_at = None;
-        c.last_sync = None;
-        c.clone()
+    let (connection, settings, composio_accounts) = {
+        let mut store = s.write().await;
+        require_perm(&mut store, &headers, "platforms.manage")?;
+        let ws_id = active_workspace_id(&store, &headers)?;
+        ensure_workspace_owner(&store, &headers, &ws_id)?;
+        let settings = store.composio.clone();
+        let connection = {
+            let workspace = store
+                .workspace_mut(&ws_id)
+                .ok_or_else(|| ApiError::not_found("workspace not found"))?;
+            // Write access must not survive a disconnect/reconnect: the next
+            // account needs its own explicit opt-in.
+            workspace.ads_manage = false;
+            let c = workspace
+                .connections
+                .iter_mut()
+                .find(|c| c.id == id)
+                .ok_or_else(|| ApiError::not_found("platform not found"))?;
+            let accounts = c
+                .composio_accounts
+                .iter()
+                .map(|account| account.connected_account_id.clone())
+                .collect::<Vec<_>>();
+            c.status = "disconnected".into();
+            c.token_type = "—".into();
+            c.expires_at = None;
+            c.last_sync = None;
+            c.provider = String::new();
+            c.composio_accounts.clear();
+            (c.clone(), accounts)
+        };
+        store.clear_platform_token(&ws_id, &id);
+        // A pending flow for the disconnected platform must not reattach the
+        // account after the user asked to disconnect.
+        store
+            .oauth_states
+            .retain(|_, state| !(state.workspace_id == ws_id && state.platform == id));
+        store
+            .oauth_picks
+            .retain(|_, pick| !(pick.workspace_id == ws_id && pick.platform == id));
+        store
+            .composio_pending
+            .retain(|_, pending| !(pending.workspace_id == ws_id && pending.platform == id));
+        (connection.0, settings, connection.1)
     };
-    store.clear_platform_token(&ws_id, &id);
-    // A pending flow for the disconnected platform must not reattach the
-    // account after the user asked to disconnect.
-    store
-        .oauth_states
-        .retain(|_, state| !(state.workspace_id == ws_id && state.platform == id));
-    store
-        .oauth_picks
-        .retain(|_, pick| !(pick.workspace_id == ws_id && pick.platform == id));
+    for account_id in composio_accounts {
+        if let Err(error) = settings.remove_account(&account_id).await {
+            tracing::warn!(%error, "composio account removal failed");
+        }
+    }
     Ok(Json(connection))
 }
 
-/// `POST /api/platforms/{id}/sync` — pulls fresh content. Meta is a real Graph
-/// refresh (posts + Instagram media + engagement); the other providers do not
-/// have a live integration yet and only get their sync stamp bumped.
+/// `POST /api/platforms/{id}/sync` — pulls fresh content. With Composio,
+/// Facebook/Instagram, Threads, YouTube and TikTok refresh through their
+/// toolkits. Without Composio, only Meta has a direct-Graph live integration.
 pub async fn sync_platform(
     State(s): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<PlatformConnection>, ApiError> {
-    let ws_id = {
+    let (ws_id, composio) = {
         let mut store = s.write().await;
         require_perm(&mut store, &headers, "platforms.manage")?;
         let ws_id = active_workspace_id(&store, &headers)?;
@@ -4787,16 +4811,16 @@ pub async fn sync_platform(
         if status != "connected" {
             return Err(ApiError::bad_request("platform is not connected"));
         }
-        ws_id
+        (ws_id, store.composio.configured())
     };
-    if id != "meta" {
+    if id != "meta" && !composio {
         // Do not report a fake successful sync (and invented media counts).
         return Err(ApiError::not_implemented(
             "live sync is not implemented for this provider yet",
         ));
     }
     // Network I/O happens without the store lock (see `live`).
-    crate::live::refresh_workspace(&s, &ws_id)
+    crate::live::refresh_platform(&s, &ws_id, &id)
         .await
         .map_err(|error| ApiError::bad_request(&error))?;
     let store = s.read().await;
@@ -5762,9 +5786,43 @@ pub async fn publish_content_social(
         Some(link) => format!("{text}\n\n{link}"),
         None => text.to_string(),
     };
+    let composio = store.composio.clone();
 
     match platform {
         "facebook" => {
+            if composio.configured() {
+                let account = store
+                    .workspace(&ws_id)
+                    .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "meta"))
+                    .and_then(|connection| connection.active_composio_account("facebook"))
+                    .cloned()
+                    .ok_or_else(|| {
+                        ApiError::bad_request(
+                            "connect a Facebook Page with Composio before publishing",
+                        )
+                    })?;
+                let owner = crate::composio::owner_id(&ws_id);
+                let image_url = content
+                    .hero_image_url
+                    .trim()
+                    .starts_with("https://")
+                    .then(|| content.hero_image_url.clone());
+                drop(store);
+                let result = crate::social::publish_facebook_composio(
+                    &composio,
+                    &owner,
+                    &account.connected_account_id,
+                    &account.external_id,
+                    &message,
+                    link.as_deref(),
+                    image_url.as_deref(),
+                )
+                .await
+                .map_err(|error| {
+                    ApiError::bad_request(&format!("facebook publish failed: {error}"))
+                })?;
+                return Ok(Json(json!(result)));
+            }
             let page_id = store
                 .workspace(&ws_id)
                 .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "meta"))
@@ -5797,6 +5855,33 @@ pub async fn publish_content_social(
                 return Err(ApiError::bad_request(
                     "Instagram publishing needs a public hero image on this content",
                 ));
+            }
+            if composio.configured() {
+                let account = store
+                    .workspace(&ws_id)
+                    .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "meta"))
+                    .and_then(|connection| connection.active_composio_account("instagram"))
+                    .cloned()
+                    .ok_or_else(|| {
+                        ApiError::bad_request("connect Instagram with Composio before publishing")
+                    })?;
+                let owner = crate::composio::owner_id(&ws_id);
+                let image_url = content.hero_image_url.clone();
+                let caption = with_link(&message);
+                drop(store);
+                let result = crate::social::publish_instagram_composio(
+                    &composio,
+                    &owner,
+                    &account.connected_account_id,
+                    &account.external_id,
+                    &image_url,
+                    &caption,
+                )
+                .await
+                .map_err(|error| {
+                    ApiError::bad_request(&format!("instagram publish failed: {error}"))
+                })?;
+                return Ok(Json(json!(result)));
             }
             let page_id = store
                 .workspace(&ws_id)
@@ -5861,6 +5946,38 @@ pub async fn publish_content_social(
             Ok(Json(json!(result)))
         }
         _ => {
+            if composio.configured() {
+                let account = store
+                    .workspace(&ws_id)
+                    .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "threads"))
+                    .and_then(|connection| connection.active_composio_account("threads"))
+                    .cloned()
+                    .ok_or_else(|| {
+                        ApiError::bad_request(
+                            "connect a Threads account with Composio before publishing",
+                        )
+                    })?;
+                let owner = crate::composio::owner_id(&ws_id);
+                let text = with_link(&message);
+                let image_url = content
+                    .hero_image_url
+                    .trim()
+                    .starts_with("https://")
+                    .then(|| content.hero_image_url.clone());
+                drop(store);
+                let result = crate::social::publish_threads_composio(
+                    &composio,
+                    &owner,
+                    &account.connected_account_id,
+                    &text,
+                    image_url.as_deref(),
+                )
+                .await
+                .map_err(|error| {
+                    ApiError::bad_request(&format!("threads publish failed: {error}"))
+                })?;
+                return Ok(Json(json!(result)));
+            }
             let connection = store
                 .workspace(&ws_id)
                 .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "threads"))

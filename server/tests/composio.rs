@@ -1,0 +1,494 @@
+use axum::{
+    extract::Path,
+    http::{Request, StatusCode},
+    routing::{delete, get, post},
+    Json, Router,
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+fn set_env(key: &str, value: &str) {
+    std::env::set_var(key, value);
+}
+
+async fn fake_composio() -> String {
+    let app = Router::new()
+        .route(
+            "/toolkits",
+            get(|| async {
+                Json(json!({
+                    "items": [{
+                        "name": "LinkedIn",
+                        "slug": "linkedin",
+                        "auth_schemes": ["OAUTH2"],
+                        "composio_managed_auth_schemes": ["OAUTH2"],
+                        "meta": { "description": "Test LinkedIn", "tools_count": 31 }
+                    }],
+                    "total_items": 1
+                }))
+            }),
+        )
+        .route(
+            "/auth_configs",
+            get(|| async {
+                Json(json!({
+                    "items": [{ "toolkit": { "slug": "linkedin" } }],
+                    "total_items": 1
+                }))
+            }),
+        )
+        .route(
+            "/tool_router/session",
+            post(|| async {
+                Json(json!({
+                    "session_id": "sess-1",
+                    "mcp": { "type": "http", "url": "https://mcp.composio.dev/sess-1" }
+                }))
+            }),
+        )
+        .route(
+            "/tool_router/session/{id}/link",
+            post(|Json(body): Json<Value>| async move {
+                let toolkit = body
+                    .get("toolkit")
+                    .and_then(Value::as_str)
+                    .unwrap_or("facebook");
+                Json(json!({
+                    "redirect_url": format!("https://connect.composio.dev/link/{toolkit}"),
+                    "connected_account_id": format!("ca-{toolkit}")
+                }))
+            }),
+        )
+        .route(
+            "/connected_accounts/{id}",
+            get(|Path(id): Path<String>| async move {
+                let toolkit = id.trim_start_matches("ca-");
+                Json(json!({
+                    "id": id,
+                    "toolkit": { "slug": toolkit },
+                    "status": "ACTIVE"
+                }))
+            })
+            .delete(|| async { Json(json!({ "ok": true })) }),
+        )
+        .route(
+            "/connected_accounts/{id}/revoke",
+            post(|| async { Json(json!({ "ok": true })) }),
+        )
+        .route(
+            "/tool_router/session/{id}",
+            delete(|| async { Json(json!({ "ok": true })) }),
+        )
+        .route(
+            "/tools/execute/{tool}",
+            post(
+                |Path(tool): Path<String>, Json(body): Json<Value>| async move {
+                    let arguments = body.get("arguments").cloned().unwrap_or(Value::Null);
+                    let data = match tool.as_str() {
+                        "FACEBOOK_LIST_MANAGED_PAGES" => json!({
+                            "data": [{
+                                "id": "page-1",
+                                "name": "Test Page",
+                                "link": "https://facebook.com/test",
+                                "tasks": ["CREATE_CONTENT"]
+                            }]
+                        }),
+                        "INSTAGRAM_GET_USER_INFO" => json!({
+                            "id": "ig-1",
+                            "username": "testig",
+                            "name": "Test IG"
+                        }),
+                        "FACEBOOK_CREATE_POST" => {
+                            if arguments.get("page_id").and_then(Value::as_str) != Some("page-1") {
+                                return Json(json!({
+                                    "successful": false,
+                                    "error": "missing page_id"
+                                }));
+                            }
+                            json!({ "id": "page-1_99" })
+                        }
+                        "FACEBOOK_CREATE_PHOTO_POST" => {
+                            if arguments.get("url").and_then(Value::as_str)
+                                != Some("https://example.com/hero.jpg")
+                            {
+                                return Json(json!({
+                                    "successful": false,
+                                    "error": "missing image url"
+                                }));
+                            }
+                            json!({ "id": "page-1_100" })
+                        }
+                        "INSTAGRAM_CREATE_MEDIA_CONTAINER" => {
+                            if arguments.get("ig_user_id").and_then(Value::as_str) != Some("ig-1") {
+                                return Json(json!({
+                                    "successful": false,
+                                    "error": "missing ig_user_id"
+                                }));
+                            }
+                            json!({ "id": "container-1" })
+                        }
+                        "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH" => json!({ "id": "media-1" }),
+                        "INSTAGRAM_GET_IG_MEDIA" => {
+                            json!({ "permalink": "https://www.instagram.com/p/media-1/" })
+                        }
+                        "THREADS_CREATE_AND_SHARE_POST" => json!({ "id": "thread-1" }),
+                        _ => json!({}),
+                    };
+                    Json(json!({ "successful": true, "data": data }))
+                },
+            ),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("fake composio listener");
+    let address = listener.local_addr().expect("fake composio address");
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{address}")
+}
+
+fn cookie_token(response: &axum::http::Response<axum::body::Body>) -> String {
+    let cookie = response
+        .headers()
+        .get("set-cookie")
+        .and_then(|value| value.to_str().ok())
+        .expect("state cookie");
+    cookie
+        .split(';')
+        .next()
+        .expect("cookie pair")
+        .split_once('=')
+        .expect("cookie value")
+        .1
+        .to_string()
+}
+
+#[tokio::test]
+async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_only() {
+    let base = fake_composio().await;
+    set_env("COMPOSIO_API_KEY", "ak_test_project_key");
+    set_env("COMPOSIO_BASE_URL", &format!("{base}/"));
+    set_env("PUBLIC_URL", "https://app.test");
+    set_env("FRONTEND_URL", "https://app.test");
+
+    let state = content_planner_server::new_state();
+    let router = content_planner_server::app(state.clone());
+
+    let start = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/oauth/meta/start")
+                .body(axum::body::Body::empty())
+                .expect("start request"),
+        )
+        .await
+        .expect("start response");
+    assert_eq!(start.status(), StatusCode::OK);
+    let facebook_cookie = cookie_token(&start);
+
+    let first = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/oauth/meta/complete/{facebook_cookie}"))
+                .header(
+                    "cookie",
+                    format!("cp_platform_oauth_state={facebook_cookie}"),
+                )
+                .body(axum::body::Body::empty())
+                .expect("facebook callback"),
+        )
+        .await
+        .expect("facebook callback response");
+    assert_eq!(first.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        first
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://connect.composio.dev/link/instagram")
+    );
+    let instagram_cookie = cookie_token(&first);
+
+    let second = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/oauth/meta/complete/{instagram_cookie}"))
+                .header(
+                    "cookie",
+                    format!("cp_platform_oauth_state={instagram_cookie}"),
+                )
+                .body(axum::body::Body::empty())
+                .expect("instagram callback"),
+        )
+        .await
+        .expect("instagram callback response");
+    assert_eq!(second.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        second
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.test/#/profile?oauth=meta&status=ok")
+    );
+
+    {
+        let store = state.read().await;
+        let workspace = store.workspace("ws-default").expect("workspace");
+        let connection = workspace
+            .connections
+            .iter()
+            .find(|connection| connection.id == "meta")
+            .expect("meta connection");
+        assert_eq!(connection.provider, "composio");
+        assert_eq!(connection.status, "connected");
+        assert_eq!(connection.composio_accounts.len(), 2);
+        assert_eq!(connection.external_id, "page-1");
+        assert!(connection.composio_account("facebook").is_some());
+        assert!(connection.composio_account("instagram").is_some());
+        assert!(
+            !store.has_platform_token("ws-default", "meta"),
+            "Composio connections must not create local provider tokens"
+        );
+    }
+
+    {
+        let mut store = state.write().await;
+        let content = store.content.first_mut().expect("seeded content");
+        content.hero_image_url = "https://example.com/hero.jpg".into();
+    }
+    // Threads is a separate toolkit; connect it through the same flow before
+    // testing the Threads publisher.
+    let threads_start = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/oauth/threads/start")
+                .body(axum::body::Body::empty())
+                .expect("threads start request"),
+        )
+        .await
+        .expect("threads start response");
+    let threads_cookie = cookie_token(&threads_start);
+    let threads_complete = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/oauth/threads/complete/{threads_cookie}"))
+                .header(
+                    "cookie",
+                    format!("cp_platform_oauth_state={threads_cookie}"),
+                )
+                .body(axum::body::Body::empty())
+                .expect("threads callback"),
+        )
+        .await
+        .expect("threads callback response");
+    assert_eq!(threads_complete.status(), StatusCode::SEE_OTHER);
+    let content_id = {
+        let store = state.read().await;
+        store.content.first().expect("seeded content").id.clone()
+    };
+
+    for (platform, expected_url) in [
+        ("facebook", "https://www.facebook.com/page-1/posts/100"),
+        ("instagram", "https://www.instagram.com/p/media-1/"),
+        ("threads", "https://www.threads.com/post/thread-1"),
+    ] {
+        let response = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(format!("/api/content/{content_id}/social-publish"))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(
+                        json!({ "platform": platform, "message": "Composio test post" })
+                            .to_string(),
+                    ))
+                    .expect("publish request"),
+            )
+            .await
+            .expect("publish response");
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{platform} publish should succeed"
+        );
+        let body: Value = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .expect("publish body");
+        assert_eq!(
+            body.get("url").and_then(Value::as_str),
+            Some(expected_url),
+            "{platform} permalink"
+        );
+    }
+
+    let mcp = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/mcp/session")
+                .body(axum::body::Body::empty())
+                .expect("mcp session request"),
+        )
+        .await
+        .expect("mcp session response");
+    assert_eq!(mcp.status(), StatusCode::OK);
+    let mcp_body: Value = axum::body::to_bytes(mcp.into_body(), usize::MAX)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .expect("mcp session body");
+    assert_eq!(
+        mcp_body.get("url").and_then(Value::as_str),
+        Some("https://mcp.composio.dev/sess-1")
+    );
+    assert_eq!(
+        mcp_body
+            .get("headers")
+            .and_then(|headers| headers.get("x-api-key"))
+            .and_then(Value::as_str),
+        Some("ak_test_project_key")
+    );
+    let toolkits = mcp_body
+        .get("toolkits")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    assert!(toolkits.iter().any(|toolkit| toolkit == "facebook"));
+    assert!(toolkits.iter().any(|toolkit| toolkit == "threads"));
+
+    let listed = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/mcp/session")
+                .body(axum::body::Body::empty())
+                .expect("list mcp sessions"),
+        )
+        .await
+        .expect("list mcp sessions response");
+    assert_eq!(listed.status(), StatusCode::OK);
+    let listed_body: Value = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .expect("list body");
+    assert_eq!(listed_body.as_array().map(Vec::len), Some(1));
+
+    let deleted = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri("/api/mcp/session/sess-1")
+                .body(axum::body::Body::empty())
+                .expect("delete mcp session"),
+        )
+        .await
+        .expect("delete mcp session response");
+    assert_eq!(deleted.status(), StatusCode::OK);
+
+    let catalog = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/composio/toolkits")
+                .body(axum::body::Body::empty())
+                .expect("catalog request"),
+        )
+        .await
+        .expect("catalog response");
+    assert_eq!(catalog.status(), StatusCode::OK);
+    let catalog_body: Value = axum::body::to_bytes(catalog.into_body(), usize::MAX)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .expect("catalog body");
+    let row = catalog_body
+        .get("toolkits")
+        .and_then(Value::as_array)
+        .and_then(|rows| {
+            rows.iter()
+                .find(|row| row.get("slug") == Some(&json!("linkedin")))
+        })
+        .cloned()
+        .expect("linkedin catalog row");
+    assert_eq!(row.get("managed"), Some(&json!(true)));
+    assert_eq!(row.get("hasAuthConfig"), Some(&json!(true)));
+
+    let connect = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/composio/linkedin/connect")
+                .body(axum::body::Body::empty())
+                .expect("generic connect request"),
+        )
+        .await
+        .expect("generic connect response");
+    assert_eq!(connect.status(), StatusCode::OK);
+    let cookie = cookie_token(&connect);
+
+    let complete = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/composio/complete/{cookie}"))
+                .header("cookie", format!("cp_platform_oauth_state={cookie}"))
+                .body(axum::body::Body::empty())
+                .expect("generic complete request"),
+        )
+        .await
+        .expect("generic complete response");
+    assert_eq!(complete.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        complete
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.test/#/profile?oauth=linkedin&status=ok")
+    );
+    let store = state.read().await;
+    let linkedin = store
+        .workspace("ws-default")
+        .expect("workspace")
+        .connections
+        .iter()
+        .find(|connection| connection.id == "linkedin")
+        .expect("linkedin connection");
+    assert_eq!(linkedin.status, "connected");
+    assert!(linkedin.active_composio_account("linkedin").is_some());
+    drop(store);
+
+    let disconnect = router
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/platforms/meta/disconnect")
+                .body(axum::body::Body::empty())
+                .expect("disconnect request"),
+        )
+        .await
+        .expect("disconnect response");
+    assert_eq!(disconnect.status(), StatusCode::OK);
+    let store = state.read().await;
+    let connection = store
+        .workspace("ws-default")
+        .expect("workspace")
+        .connections
+        .iter()
+        .find(|connection| connection.id == "meta")
+        .expect("meta connection");
+    assert_eq!(connection.status, "disconnected");
+    assert!(connection.composio_accounts.is_empty());
+}

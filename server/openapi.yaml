@@ -1620,6 +1620,28 @@ paths:
             Location:
               schema: { type: string }
         '400': { $ref: '#/components/responses/BadRequest' }
+  /api/oauth/{platform}/complete/{token}:
+    get:
+      operationId: composioComplete
+      tags: [OAuth]
+      summary: Composio Connect Link callback
+      description: >-
+        Browser-bound callback for a Composio Connect Link. Validates the
+        HttpOnly token cookie, waits for the connected account to become ACTIVE,
+        stores the non-secret account reference, and (for Meta) continues with
+        the Instagram authorization before redirecting to the frontend.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PlatformId'
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '303':
+          description: Redirect back to the frontend, or to the next toolkit's Connect Link.
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
   /api/oauth/{platform}/pending:
     get:
       operationId: oauthPending
@@ -2217,9 +2239,20 @@ components:
         fonts: { type: array, items: { type: string } }
         coverDesktop: { type: string }
         coverMobile: { type: string }
+    ComposioConnection:
+      type: object
+      required: [toolkit, connectedAccountId, status, handle, externalId, connectedAt]
+      description: Non-secret reference to one Composio connected account.
+      properties:
+        toolkit: { type: string, example: facebook }
+        connectedAccountId: { type: string }
+        status: { type: string, example: ACTIVE }
+        handle: { type: string }
+        externalId: { type: string }
+        connectedAt: { type: string }
     PlatformConnection:
       type: object
-      required: [id, status, handle, externalId, scopes, tokenType, mediaCount, note]
+      required: [id, status, handle, externalId, scopes, tokenType, mediaCount, note, provider, composioAccounts]
       properties:
         id: { type: string }
         status:
@@ -2233,12 +2266,18 @@ components:
         lastSync: { type: string, nullable: true }
         mediaCount: { type: integer, minimum: 0 }
         note: { type: string }
+        provider:
+          type: string
+          description: '`composio` for account-reference connections; empty for direct OAuth and demo data.'
+        composioAccounts:
+          type: array
+          items: { $ref: '#/components/schemas/ComposioConnection' }
         hasToken:
           type: boolean
           description: >-
-            Runtime-only (list responses): whether a usable provider token
-            exists. A connected slot with `hasToken: false` must be reconnected
-            before it can sync.
+            Runtime-only (list responses): whether a usable provider token or
+            active Composio account exists. A connected slot with
+            `hasToken: false` must be reconnected before it can sync.
     LiveData:
       type: object
       required: [fetchedAt, accounts, posts, error]

@@ -157,6 +157,38 @@ pub const PROVIDERS: &[Provider] = &[
         scope_sep: ",",
         extra_auth_params: &[],
     },
+    // Composio-only slots: the generic Connect Link flow fills these. Direct
+    // OAuth (no COMPOSIO_API_KEY) is intentionally not configured.
+    Provider {
+        id: "linkedin",
+        name: "LinkedIn",
+        cred_key: "",
+        authorize_url: "",
+        token_url: "",
+        scopes: &[],
+        scope_sep: " ",
+        extra_auth_params: &[],
+    },
+    Provider {
+        id: "pinterest",
+        name: "Pinterest",
+        cred_key: "",
+        authorize_url: "",
+        token_url: "",
+        scopes: &[],
+        scope_sep: " ",
+        extra_auth_params: &[],
+    },
+    Provider {
+        id: "google_business",
+        name: "Google Business",
+        cred_key: "",
+        authorize_url: "",
+        token_url: "",
+        scopes: &[],
+        scope_sep: " ",
+        extra_auth_params: &[],
+    },
 ];
 
 pub fn provider(id: &str) -> Option<&'static Provider> {
@@ -348,6 +380,17 @@ pub async fn status(
 ) -> Result<Json<Value>, ApiError> {
     let p = provider(&platform).ok_or_else(|| ApiError::not_found("unknown platform"))?;
     let store = s.read().await;
+    if store.composio.configured() {
+        let host = Url::parse(&store.composio.base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_string));
+        return Ok(Json(json!({
+            "platform": p.id,
+            "mode": "redirect",
+            "configured": true,
+            "authorizeHost": host,
+        })));
+    }
     let configured = store.oauth.configured(p);
     let mode = if configured {
         "redirect"
@@ -398,6 +441,17 @@ pub async fn start(
     // The account lands in the workspace that started the flow.
     let workspace_id = crate::handlers::active_workspace_id(&store, &headers)?;
     let account = crate::handlers::current_account(&store, &headers).unwrap_or_default();
+    if store.composio.configured() {
+        let settings = store.composio.clone();
+        // Direct browser navigation gets a 303 straight to the Connect Link
+        // (and the binding cookie); the SPA's fetch still gets JSON.
+        let wants_html = headers
+            .get(header::ACCEPT)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.contains("text/html"));
+        drop(store);
+        return composio_start(&s, settings, p, workspace_id, account, wants_html).await;
+    }
     store.prune_ephemeral();
     let Some(client_id) = store.oauth.credentials(p).map(|(id, _)| id.to_string()) else {
         if !mock_flow_allowed(&store) {
@@ -438,12 +492,680 @@ pub async fn start(
     Ok(response)
 }
 
+/// `GET /api/composio/toolkits` — dynamic social connector catalog.
+pub async fn composio_toolkits(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, ApiError> {
+    let settings = {
+        let mut store = s.write().await;
+        crate::handlers::require_perm(&mut store, &headers, "platforms.manage")?;
+        if !store.composio.configured() {
+            return Err(ApiError::bad_request(
+                "Composio is not configured on this server",
+            ));
+        }
+        store.composio.clone()
+    };
+    let toolkits = settings
+        .list_social_toolkits()
+        .await
+        .map_err(|error| ApiError::bad_request(&error))?;
+    Ok(Json(json!({ "toolkits": toolkits })))
+}
+
+/// `POST /api/composio/{toolkit}/connect` — Connect Link for any toolkit.
+/// Managed toolkits work immediately; unmanaged toolkits need an Auth Config.
+pub async fn composio_connect(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(toolkit): Path<String>,
+) -> Result<Response, ApiError> {
+    if toolkit.is_empty()
+        || !toolkit
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return Err(ApiError::bad_request("invalid Composio toolkit slug"));
+    }
+    let (settings, workspace_id, account) = {
+        let mut store = s.write().await;
+        crate::handlers::require_perm(&mut store, &headers, "platforms.manage")?;
+        let workspace_id = crate::handlers::active_workspace_id(&store, &headers)?;
+        crate::handlers::ensure_workspace_owner(&store, &headers, &workspace_id)?;
+        if !store.composio.configured() {
+            return Err(ApiError::bad_request(
+                "Composio is not configured on this server",
+            ));
+        }
+        store.prune_ephemeral();
+        (
+            store.composio.clone(),
+            workspace_id,
+            crate::handlers::current_account(&store, &headers).unwrap_or_default(),
+        )
+    };
+    let platform_id = crate::composio::platform_for_toolkit(&toolkit)
+        .unwrap_or(&toolkit)
+        .to_string();
+    let owner = crate::composio::owner_id(&workspace_id);
+    let session_id = settings
+        .create_session(&owner, &[toolkit.as_str()])
+        .await
+        .map_err(|error| ApiError::bad_request(&error))?;
+    let (token, redirect_url) = composio_pending_link_generic(
+        &s,
+        &settings,
+        &platform_id,
+        &toolkit,
+        &session_id,
+        &workspace_id,
+        &account,
+    )
+    .await?;
+    Ok(composio_start_response(&redirect_url, &token))
+}
+
+async fn composio_pending_link_generic(
+    state: &AppState,
+    settings: &crate::composio::ComposioSettings,
+    platform: &str,
+    toolkit: &str,
+    session_id: &str,
+    workspace_id: &str,
+    account: &str,
+) -> Result<(String, String), ApiError> {
+    let base = if settings.public_url.is_empty() {
+        settings.frontend_url.clone()
+    } else {
+        settings.public_url.clone()
+    };
+    if base.is_empty() {
+        return Err(ApiError::bad_request(
+            "PUBLIC_URL or FRONTEND_URL must be set for Composio connections",
+        ));
+    }
+    let token = format!("cc-{}", random_hex(16));
+    let callback_url = format!("{base}/api/composio/complete/{token}");
+    let (redirect_url, connected_account_id) = settings
+        .create_link(session_id, toolkit, &callback_url)
+        .await
+        .map_err(|error| ApiError::bad_request(&error))?;
+    let pending = crate::composio::PendingConnect {
+        token: token.clone(),
+        platform: platform.to_string(),
+        toolkit: toolkit.to_string(),
+        session_id: session_id.to_string(),
+        connected_account_id,
+        workspace_id: workspace_id.to_string(),
+        account: account.to_string(),
+        created: Utc::now(),
+        next_toolkit: None,
+    };
+    let mut store = state.write().await;
+    store.prune_ephemeral();
+    store.composio_pending.insert(token.clone(), pending);
+    Ok((token, redirect_url))
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,
     pub error: Option<String>,
     pub error_description: Option<String>,
+}
+
+// ---- Composio Connect Links ----
+
+/// Creates the first link for a platform and a browser-bound pending token.
+async fn composio_start(
+    state: &AppState,
+    settings: crate::composio::ComposioSettings,
+    provider: &'static Provider,
+    workspace_id: String,
+    account: String,
+    wants_html: bool,
+) -> Result<Response, ApiError> {
+    let mut toolkits = crate::composio::toolkits_for(provider.id);
+    if toolkits.is_empty() {
+        return Err(ApiError::bad_request(
+            "this platform has no Composio connector yet",
+        ));
+    }
+    // Reconnect only what is missing: a Meta re-run after Facebook succeeded
+    // must go straight to Instagram.
+    let active: Vec<String> = {
+        let store = state.read().await;
+        store
+            .workspace(&workspace_id)
+            .and_then(|workspace| {
+                workspace
+                    .connections
+                    .iter()
+                    .find(|connection| connection.id == provider.id)
+            })
+            .map(|connection| {
+                connection
+                    .composio_accounts
+                    .iter()
+                    .filter(|account| account.status.eq_ignore_ascii_case("ACTIVE"))
+                    .map(|account| account.toolkit.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    toolkits.retain(|toolkit| !active.contains(&toolkit.to_string()));
+    if toolkits.is_empty() {
+        return Ok(redirect_to_frontend(
+            &settings.frontend_url,
+            &format!("oauth={}&status=ok", provider.id),
+        )
+        .into_response());
+    }
+    let owner = crate::composio::owner_id(&workspace_id);
+    let session_id = settings
+        .create_session(&owner, &toolkits)
+        .await
+        .map_err(|error| ApiError::bad_request(&error))?;
+    let next = toolkits.get(1).map(|toolkit| toolkit.to_string());
+    let (token, redirect_url) = composio_pending_link(
+        state,
+        &settings,
+        provider.id,
+        toolkits[0],
+        &session_id,
+        &workspace_id,
+        &account,
+        next,
+    )
+    .await?;
+    if wants_html {
+        Ok(composio_redirect_response(&redirect_url, &token))
+    } else {
+        Ok(composio_start_response(&redirect_url, &token))
+    }
+}
+
+/// `GET /api/oauth/{platform}/complete/{token}` — Composio redirect target.
+/// The token is bound to the browser by an HttpOnly cookie, exactly like the
+/// direct OAuth `state` flow.
+pub async fn composio_complete(
+    State(s): State<AppState>,
+    Path((platform, token)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    let p = provider(&platform).ok_or_else(|| ApiError::not_found("unknown platform"))?;
+    if crate::handlers::cookie_value(&headers, STATE_COOKIE) != Some(token.as_str()) {
+        return Err(ApiError::bad_request(
+            "Composio connect token does not match this browser",
+        ));
+    }
+    let (settings, pending) = load_composio_pending(&s, &token).await?;
+    if pending.platform != p.id {
+        return Err(ApiError::bad_request(
+            "Composio connect link does not match this platform",
+        ));
+    }
+    composio_finish(&s, settings, pending, p.id, &token).await
+}
+
+/// Generic completion for any Composio toolkit (no hard-coded Provider).
+pub async fn composio_complete_generic(
+    State(s): State<AppState>,
+    Path(token): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    if crate::handlers::cookie_value(&headers, STATE_COOKIE) != Some(token.as_str()) {
+        return Err(ApiError::bad_request(
+            "Composio connect token does not match this browser",
+        ));
+    }
+    let (settings, pending) = load_composio_pending(&s, &token).await?;
+    let platform_id = pending.platform.clone();
+    composio_finish(&s, settings, pending, &platform_id, &token).await
+}
+
+async fn load_composio_pending(
+    s: &AppState,
+    token: &str,
+) -> Result<
+    (
+        crate::composio::ComposioSettings,
+        crate::composio::PendingConnect,
+    ),
+    ApiError,
+> {
+    let mut store = s.write().await;
+    store.prune_ephemeral();
+    let pending = store
+        .composio_pending
+        .get(token)
+        .cloned()
+        .ok_or_else(|| ApiError::bad_request("invalid or expired Composio connect link"))?;
+    Ok((store.composio.clone(), pending))
+}
+
+async fn composio_finish(
+    s: &AppState,
+    settings: crate::composio::ComposioSettings,
+    pending: crate::composio::PendingConnect,
+    platform_id: &str,
+    token: &str,
+) -> Result<Response, ApiError> {
+    let mut account = None;
+    let mut last_error = String::new();
+    for attempt in 0..10 {
+        match settings.get_account(&pending.connected_account_id).await {
+            Ok(found) => {
+                let status = found.status.to_ascii_uppercase();
+                if found.is_active() {
+                    account = Some(found);
+                    break;
+                }
+                if matches!(status.as_str(), "FAILED" | "EXPIRED" | "REVOKED") {
+                    last_error = format!("connection ended: {status}");
+                    break;
+                }
+            }
+            Err(error) => {
+                last_error = error;
+                break;
+            }
+        }
+        if attempt < 9 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    }
+    let Some(account) = account else {
+        let mut store = s.write().await;
+        store.composio_pending.remove(token);
+        drop(store);
+        settings.delete_session(&pending.session_id).await;
+        return Ok(composio_error_redirect(
+            &settings.frontend_url,
+            platform_id,
+            if last_error.is_empty() {
+                "the provider did not finish connecting — try again"
+            } else {
+                &last_error
+            },
+        ));
+    };
+
+    let (handle, external_id) = composio_identity(
+        &settings,
+        &pending.workspace_id,
+        &pending.toolkit,
+        &account.id,
+    )
+    .await;
+
+    {
+        let mut store = s.write().await;
+        if store.workspace(&pending.workspace_id).is_none() {
+            drop(store);
+            settings.delete_session(&pending.session_id).await;
+            return Ok(workspace_gone_redirect(&settings.frontend_url, platform_id).into_response());
+        }
+        let workspace = store
+            .workspace_mut(&pending.workspace_id)
+            .ok_or_else(|| ApiError::not_found("workspace not found"))?;
+        if !workspace.connections.iter().any(|c| c.id == platform_id) {
+            workspace
+                .connections
+                .push(crate::model::PlatformConnection {
+                    id: platform_id.into(),
+                    status: "disconnected".into(),
+                    handle: String::new(),
+                    external_id: String::new(),
+                    scopes: vec![],
+                    token_type: "composio".into(),
+                    expires_at: None,
+                    last_sync: None,
+                    media_count: 0,
+                    note: String::new(),
+                    provider: "composio".into(),
+                    composio_accounts: vec![],
+                });
+        }
+        if let Some(connection) = workspace
+            .connections
+            .iter_mut()
+            .find(|c| c.id == platform_id)
+        {
+            connection.set_composio_account(crate::model::ComposioConnection {
+                toolkit: pending.toolkit.clone(),
+                connected_account_id: account.id.clone(),
+                status: account.status.clone(),
+                handle,
+                external_id,
+                connected_at: stamp(),
+            });
+            connection.last_sync = Some(stamp());
+        }
+    }
+
+    let toolkits = crate::composio::toolkits_for(platform_id);
+    let next = toolkits
+        .iter()
+        .position(|toolkit| *toolkit == pending.toolkit)
+        .and_then(|index| toolkits.get(index + 1).copied());
+    if let Some(next_toolkit) = next {
+        // Keep the browser in the same flow: authorize the second toolkit
+        // without sending the user back to the connections screen.
+        let next_after = toolkits
+            .iter()
+            .position(|toolkit| *toolkit == next_toolkit)
+            .and_then(|index| toolkits.get(index + 1).map(|toolkit| toolkit.to_string()));
+        let (next_token, next_url) = composio_pending_link(
+            s,
+            &settings,
+            platform_id,
+            next_toolkit,
+            &pending.session_id,
+            &pending.workspace_id,
+            &pending.account,
+            next_after,
+        )
+        .await?;
+        return Ok(composio_redirect_response(&next_url, &next_token));
+    }
+
+    settings.delete_session(&pending.session_id).await;
+    {
+        let mut store = s.write().await;
+        store.composio_pending.remove(token);
+    }
+    tracing::info!(
+        platform = platform_id,
+        workspace = %pending.workspace_id,
+        "composio connection established"
+    );
+    if platform_id == "meta" {
+        let state = s.clone();
+        let workspace_id = pending.workspace_id.clone();
+        tokio::spawn(async move {
+            if let Err(error) = crate::live::refresh_workspace(&state, &workspace_id).await {
+                tracing::warn!(%error, "post-connect live refresh failed");
+            }
+        });
+    }
+    Ok(redirect_to_frontend(
+        &settings.frontend_url,
+        &format!("oauth={}&status=ok", platform_id),
+    )
+    .into_response())
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn composio_pending_link(
+    state: &AppState,
+    settings: &crate::composio::ComposioSettings,
+    platform: &str,
+    toolkit: &str,
+    session_id: &str,
+    workspace_id: &str,
+    account: &str,
+    next_toolkit: Option<String>,
+) -> Result<(String, String), ApiError> {
+    let base = if settings.public_url.is_empty() {
+        settings.frontend_url.clone()
+    } else {
+        settings.public_url.clone()
+    };
+    if base.is_empty() {
+        return Err(ApiError::bad_request(
+            "PUBLIC_URL or FRONTEND_URL must be set for Composio connections",
+        ));
+    }
+    let token = format!("cc-{}", random_hex(16));
+    let callback_url = format!("{base}/api/oauth/{platform}/complete/{token}");
+    let (redirect_url, connected_account_id) = settings
+        .create_link(session_id, toolkit, &callback_url)
+        .await
+        .map_err(|error| ApiError::bad_request(&error))?;
+    let pending = crate::composio::PendingConnect {
+        token: token.clone(),
+        platform: platform.to_string(),
+        toolkit: toolkit.to_string(),
+        session_id: session_id.to_string(),
+        connected_account_id,
+        workspace_id: workspace_id.to_string(),
+        account: account.to_string(),
+        created: Utc::now(),
+        next_toolkit,
+    };
+    let mut store = state.write().await;
+    store.prune_ephemeral();
+    store.composio_pending.insert(token.clone(), pending);
+    Ok((token, redirect_url))
+}
+
+fn composio_start_response(url: &str, token: &str) -> Response {
+    let mut response = Json(json!({ "mode": "redirect", "url": url })).into_response();
+    if let Ok(cookie) = HeaderValue::from_str(&state_cookie(token)) {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+fn composio_redirect_response(url: &str, token: &str) -> Response {
+    let mut response = Redirect::to(url).into_response();
+    if let Ok(cookie) = HeaderValue::from_str(&state_cookie(token)) {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    response
+}
+
+fn composio_error_redirect(frontend_url: &str, platform: &str, reason: &str) -> Response {
+    redirect_to_frontend(
+        frontend_url,
+        &format!(
+            "oauth={}&status=error&reason={}",
+            platform,
+            url_escape(&truncate(reason, 300))
+        ),
+    )
+    .into_response()
+}
+
+/// Best-effort display identity for a fresh connected account. Connections
+/// still succeed if the provider does not answer; the UI shows the toolkit
+/// name until the next sync fills it in.
+async fn composio_identity(
+    settings: &crate::composio::ComposioSettings,
+    workspace_id: &str,
+    toolkit: &str,
+    account_id: &str,
+) -> (String, String) {
+    let owner = crate::composio::owner_id(workspace_id);
+    let result = match toolkit {
+        "facebook" => {
+            settings
+                .execute(
+                    "FACEBOOK_LIST_MANAGED_PAGES",
+                    &owner,
+                    account_id,
+                    json!({ "fields": "id,name,link,tasks", "limit": 100 }),
+                )
+                .await
+                .map(|data| {
+                    let pages = crate::composio::find_array(&data, "data", 3)
+                        .or_else(|| data.as_array())
+                        .cloned()
+                        .unwrap_or_default();
+                    let preferred = pages
+                        .iter()
+                        .find(|page| {
+                            page.get("tasks")
+                                .and_then(Value::as_array)
+                                .is_some_and(|tasks| {
+                                    tasks.iter().any(|task| {
+                                        matches!(
+                                            task.as_str(),
+                                            Some("CREATE_CONTENT") | Some("MANAGE")
+                                        )
+                                    })
+                                })
+                        })
+                        .or_else(|| pages.first());
+                    preferred
+                        .and_then(|page| {
+                            let id =
+                                crate::composio::find_string(page, "id", 2)?.to_string();
+                            let link = crate::composio::find_string(page, "link", 2)
+                                .map(str::to_string)
+                                .unwrap_or_else(|| {
+                                    format!("https://www.facebook.com/{id}")
+                                });
+                            Some((link, id))
+                        })
+                        .unwrap_or_default()
+                })
+        }
+        "instagram" => settings
+            .execute(
+                "INSTAGRAM_GET_USER_INFO",
+                &owner,
+                account_id,
+                json!({
+                    "fields": "id,username,name,followers_count,media_count",
+                    "ig_user_id": "me"
+                }),
+            )
+            .await
+            .map(|data| {
+                let id = crate::composio::find_string(&data, "id", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let username = crate::composio::find_string(&data, "username", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let handle = if username.is_empty() {
+                    String::new()
+                } else {
+                    format!("https://www.instagram.com/{username}")
+                };
+                (handle, id)
+            }),
+        "linkedin" => settings
+            .execute("LINKEDIN_GET_MY_INFO", &owner, account_id, json!({}))
+            .await
+            .map(|data| {
+                let id = crate::composio::find_string(&data, "sub", 4)
+                    .or_else(|| crate::composio::find_string(&data, "id", 4))
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let name = crate::composio::find_string(&data, "name", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                (name, id)
+            }),
+        "pinterest" => settings
+            .execute("PINTEREST_GET_PROFILE", &owner, account_id, json!({}))
+            .await
+            .map(|data| {
+                let id = crate::composio::find_string(&data, "id", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let username = crate::composio::find_string(&data, "username", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let handle = if username.is_empty() {
+                    String::new()
+                } else {
+                    format!("https://www.pinterest.com/{username}")
+                };
+                (handle, id)
+            }),
+        "threads" => settings
+            .execute("THREADS_GET_MY_PROFILE", &owner, account_id, json!({}))
+            .await
+            .map(|data| {
+                let id = crate::composio::find_string(&data, "id", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let username = crate::composio::find_string(&data, "username", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let handle = if username.is_empty() {
+                    String::new()
+                } else {
+                    format!("https://www.threads.com/@{username}")
+                };
+                (handle, id)
+            }),
+        "youtube" => settings
+            .execute(
+                "YOUTUBE_LIST_CHANNELS",
+                &owner,
+                account_id,
+                json!({ "mine": true, "part": "snippet,statistics", "maxResults": 5 }),
+            )
+            .await
+            .map(|data| {
+                let items = crate::composio::find_array(&data, "items", 3)
+                    .or_else(|| data.as_array())
+                    .cloned()
+                    .unwrap_or_default();
+                let first = items.first();
+                let id = first
+                    .and_then(|item| crate::composio::find_string(item, "id", 2))
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let name = first
+                    .and_then(|item| {
+                        crate::composio::find_string(item, "customUrl", 3)
+                            .or_else(|| crate::composio::find_string(item, "title", 3))
+                    })
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let handle = if name.is_empty() {
+                    String::new()
+                } else {
+                    format!("https://www.youtube.com/{name}")
+                };
+                (handle, id)
+            }),
+        "tiktok" => settings
+            .execute(
+                "TIKTOK_GET_USER_STATS",
+                &owner,
+                account_id,
+                json!({
+                    "fields": ["open_id", "username", "display_name", "follower_count", "video_count"]
+                }),
+            )
+            .await
+            .map(|data| {
+                let id = crate::composio::find_string(&data, "open_id", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let username = crate::composio::find_string(&data, "username", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let display = crate::composio::find_string(&data, "display_name", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let handle = if !username.is_empty() {
+                    format!("https://www.tiktok.com/@{username}")
+                } else if !display.is_empty() {
+                    display
+                } else {
+                    String::new()
+                };
+                (handle, id)
+            }),
+        _ => Ok((String::new(), String::new())),
+    };
+    match result {
+        Ok((handle, id)) => (handle, id),
+        Err(error) => {
+            tracing::warn!(toolkit, %error, "composio identity lookup failed");
+            (String::new(), String::new())
+        }
+    }
 }
 
 /// `GET /api/oauth/{platform}/callback` — provider redirect target.
@@ -1153,6 +1875,8 @@ pub fn mark_connected(
             last_sync: None,
             media_count: 0,
             note: String::new(),
+            provider: String::new(),
+            composio_accounts: vec![],
         });
     }
     let c = ws.connections.iter_mut().find(|c| c.id == id)?;
@@ -1707,6 +2431,8 @@ fn apply_account(store: &mut Store, workspace_id: &str, p: &Provider, account: A
                     last_sync: None,
                     media_count: 0,
                     note: String::new(),
+                    provider: String::new(),
+                    composio_accounts: vec![],
                 });
         }
         if let Some(c) = workspace.connections.iter_mut().find(|c| c.id == p.id) {

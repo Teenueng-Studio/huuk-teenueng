@@ -577,6 +577,209 @@ async fn threads_permalink(
         .map(str::to_string)
 }
 
+// ---- Composio-backed publishing ----
+
+fn validate_facebook_message(message: &str) -> Result<(), String> {
+    if message.trim().is_empty() {
+        return Err("message is required".into());
+    }
+    if message.chars().count() > MAX_MESSAGE_CHARS {
+        return Err(format!(
+            "message is too long (max {MAX_MESSAGE_CHARS} characters)"
+        ));
+    }
+    Ok(())
+}
+
+/// Publishes a Facebook Page post through Composio. Uses a photo post when a
+/// public hero image is available, otherwise a text/link post.
+pub async fn publish_facebook_composio(
+    composio: &crate::composio::ComposioSettings,
+    owner: &str,
+    connected_account_id: &str,
+    page_id: &str,
+    message: &str,
+    link: Option<&str>,
+    image_url: Option<&str>,
+) -> Result<SocialPublishResult, String> {
+    let page_id = page_id.trim();
+    let message = message.trim();
+    if page_id.is_empty() {
+        return Err("this Facebook connection has no Page id yet — press Sync or reconnect".into());
+    }
+    validate_facebook_message(message)?;
+
+    let image_url = image_url.map(str::trim).filter(|url| !url.is_empty());
+    let (tool, arguments) = match image_url {
+        Some(url) if url.starts_with("https://") => (
+            "FACEBOOK_CREATE_PHOTO_POST",
+            serde_json::json!({
+                "page_id": page_id,
+                "url": url,
+                "message": message,
+                "published": true,
+            }),
+        ),
+        _ => {
+            let mut args = serde_json::json!({
+                "page_id": page_id,
+                "message": message,
+                "published": true,
+            });
+            if let Some(link) = link.map(str::trim).filter(|value| !value.is_empty()) {
+                args["link"] = serde_json::Value::String(link.to_string());
+            }
+            ("FACEBOOK_CREATE_POST", args)
+        }
+    };
+
+    let data = composio
+        .execute(tool, owner, connected_account_id, arguments)
+        .await?;
+    let external_id = crate::composio::string_at(&data, &["post_id", "id"])
+        .ok_or_else(|| "facebook publish response did not include a post id".to_string())?
+        .to_string();
+    Ok(SocialPublishResult {
+        platform: "facebook".into(),
+        url: permalink_for(&external_id),
+        external_id,
+        published_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+    })
+}
+
+/// Publishes a single-image Instagram post through Composio.
+pub async fn publish_instagram_composio(
+    composio: &crate::composio::ComposioSettings,
+    owner: &str,
+    connected_account_id: &str,
+    ig_user_id: &str,
+    image_url: &str,
+    caption: &str,
+) -> Result<SocialPublishResult, String> {
+    let image_url = image_url.trim();
+    let caption = caption.trim();
+    if image_url.is_empty() {
+        return Err("instagram publishing needs a public image URL".into());
+    }
+    if !image_url.starts_with("https://") {
+        return Err("instagram image URL must be a public https URL".into());
+    }
+    if caption.chars().count() > MAX_INSTAGRAM_CAPTION_CHARS {
+        return Err(format!(
+            "caption is too long (max {MAX_INSTAGRAM_CAPTION_CHARS} characters)"
+        ));
+    }
+    let ig_user_id = if ig_user_id.trim().is_empty() {
+        "me"
+    } else {
+        ig_user_id.trim()
+    };
+
+    let container = composio
+        .execute(
+            "INSTAGRAM_CREATE_MEDIA_CONTAINER",
+            owner,
+            connected_account_id,
+            serde_json::json!({
+                "ig_user_id": ig_user_id,
+                "image_url": image_url,
+                "caption": caption,
+            }),
+        )
+        .await?;
+    let creation_id = crate::composio::string_at(&container, &["id", "creation_id"])
+        .ok_or_else(|| "instagram media response did not include a creation id".to_string())?
+        .to_string();
+
+    let published = composio
+        .execute(
+            "INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH",
+            owner,
+            connected_account_id,
+            serde_json::json!({
+                "ig_user_id": ig_user_id,
+                "creation_id": creation_id,
+                "max_wait_seconds": 120,
+            }),
+        )
+        .await?;
+    let media_id = crate::composio::string_at(&published, &["id", "media_id"])
+        .ok_or_else(|| "instagram publish response did not include a media id".to_string())?
+        .to_string();
+
+    let permalink = match composio
+        .execute(
+            "INSTAGRAM_GET_IG_MEDIA",
+            owner,
+            connected_account_id,
+            serde_json::json!({ "ig_media_id": media_id, "fields": "permalink" }),
+        )
+        .await
+    {
+        Ok(data) => crate::composio::find_string(&data, "permalink", 3)
+            .map(str::to_string)
+            .filter(|url| url.starts_with("https://")),
+        Err(_) => None,
+    };
+
+    Ok(SocialPublishResult {
+        platform: "instagram".into(),
+        external_id: media_id,
+        url: permalink.unwrap_or_else(|| "https://www.instagram.com/".into()),
+        published_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+    })
+}
+
+/// Publishes a Threads text or single-image post through Composio.
+pub async fn publish_threads_composio(
+    composio: &crate::composio::ComposioSettings,
+    owner: &str,
+    connected_account_id: &str,
+    text: &str,
+    image_url: Option<&str>,
+) -> Result<SocialPublishResult, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("text is required".into());
+    }
+    if text.chars().count() > MAX_THREADS_TEXT_CHARS {
+        return Err(format!(
+            "threads text is too long (max {MAX_THREADS_TEXT_CHARS} characters)"
+        ));
+    }
+    let image_url = image_url.map(str::trim).filter(|url| !url.is_empty());
+    if let Some(image) = image_url {
+        if !image.starts_with("https://") {
+            return Err("threads image URL must be a public https URL".into());
+        }
+    }
+    let mut args = serde_json::json!({
+        "media_type": if image_url.is_some() { "IMAGE" } else { "TEXT" },
+        "text": text,
+        "user_id": "me",
+    });
+    if let Some(image) = image_url {
+        args["image_url"] = serde_json::Value::String(image.to_string());
+    }
+    let data = composio
+        .execute(
+            "THREADS_CREATE_AND_SHARE_POST",
+            owner,
+            connected_account_id,
+            args,
+        )
+        .await?;
+    let thread_id = crate::composio::string_at(&data, &["id", "thread_id", "post_id"])
+        .ok_or_else(|| "threads publish response did not include an id".to_string())?
+        .to_string();
+    Ok(SocialPublishResult {
+        platform: "threads".into(),
+        url: format!("https://www.threads.com/post/{thread_id}"),
+        external_id: thread_id,
+        published_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

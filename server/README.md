@@ -22,7 +22,9 @@ server/
 │  ├─ model.rs     # domain types + partial-update payloads (camelCase serde + ts-rs export)
 │  ├─ store.rs     # Store + seed data + snapshots + id/session/password helpers
 │  ├─ handlers.rs  # one handler per endpoint (validation + permission gates)
-│  ├─ oauth.rs     # credential-optional OAuth 2.0 authorization-code flow
+│  ├─ oauth.rs     # OAuth 2.0 flows (direct providers + Composio Connect Links)
+│  ├─ composio.rs  # Composio REST v3.1 client (links, tool execution, proxy, MCP sessions)
+│  ├─ mcp.rs       # owner-only Composio session MCP endpoints
 │  └─ error.rs     # ApiError + ApiErrorResponse (error_code, message, details, error) + ts-rs export
 └─ tests/api.rs    # 101 integration tests (tower::ServiceExt oneshot)
 ```

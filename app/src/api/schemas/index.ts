@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { ApiErrorResponse } from '../types/ApiErrorResponse'
 import type { Brand } from '../types/Brand'
 import type { Campaign } from '../types/Campaign'
+import type { ComposioConnection } from '../types/ComposioConnection'
 import type { Content } from '../types/Content'
 import type { ContentRevision } from '../types/ContentRevision'
 import type { ContentSummary } from '../types/ContentSummary'
@@ -164,6 +165,20 @@ export const FontAssetSchema = z.object({
 const _checkFontAsset: AssertEqual<z.infer<typeof FontAssetSchema>, FontAsset> = true
 void _checkFontAsset
 
+export const ComposioConnectionSchema = z.object({
+  toolkit: z.string(),
+  connectedAccountId: z.string(),
+  status: z.string(),
+  handle: z.string(),
+  externalId: z.string(),
+  connectedAt: z.string(),
+})
+const _checkComposioConnection: AssertEqual<
+  z.infer<typeof ComposioConnectionSchema>,
+  ComposioConnection
+> = true
+void _checkComposioConnection
+
 export const PlatformConnectionSchema = z.object({
   id: z.string(),
   status: z.string(),
@@ -175,6 +190,8 @@ export const PlatformConnectionSchema = z.object({
   lastSync: z.string().nullable(),
   mediaCount: z.number(),
   note: z.string(),
+  provider: z.string(),
+  composioAccounts: z.array(ComposioConnectionSchema),
 })
 const _checkPlatformConnection: AssertEqual<z.infer<typeof PlatformConnectionSchema>, PlatformConnection> = true
 void _checkPlatformConnection

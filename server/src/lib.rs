@@ -5,10 +5,12 @@
 //! database repository later; the handlers and the HTTP contract stay the same.
 pub mod ads;
 pub mod billing;
+pub mod composio;
 pub mod db;
 pub mod error;
 pub mod handlers;
 pub mod live;
+pub mod mcp;
 pub mod model;
 pub mod oauth;
 pub mod realtime;
@@ -428,9 +430,27 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(handlers::disconnect_platform),
         )
         .route("/api/platforms/{id}/sync", post(handlers::sync_platform))
+        .route(
+            "/api/mcp/session",
+            get(mcp::list_sessions).post(mcp::create_session),
+        )
+        .route("/api/mcp/session/{id}", delete(mcp::delete_session))
         .route("/api/oauth/{platform}", get(oauth::status))
         .route("/api/oauth/{platform}/start", get(oauth::start))
         .route("/api/oauth/{platform}/callback", get(oauth::callback))
+        .route(
+            "/api/oauth/{platform}/complete/{token}",
+            get(oauth::composio_complete),
+        )
+        .route("/api/composio/toolkits", get(oauth::composio_toolkits))
+        .route(
+            "/api/composio/complete/{token}",
+            get(oauth::composio_complete_generic),
+        )
+        .route(
+            "/api/composio/{toolkit}/connect",
+            post(oauth::composio_connect),
+        )
         .route("/api/oauth/{platform}/pending", get(oauth::pending_pick))
         .route("/api/oauth/{platform}/choose", post(oauth::choose_page));
     if docs_enabled() {

@@ -226,6 +226,13 @@ pub struct Store {
     pub sessions: HashMap<String, Session>,
     /// OAuth client credentials + URLs (from env; empty ⇒ mock mode).
     pub oauth: crate::oauth::OauthSettings,
+    /// Composio project settings (from env; empty ⇒ direct-OAuth/mock mode).
+    pub composio: crate::composio::ComposioSettings,
+    /// Pending Composio Connect Link attempts (memory-only, never persisted).
+    pub composio_pending: HashMap<String, crate::composio::PendingConnect>,
+    /// Active Composio session MCP endpoints (memory-only; a restart leaves
+    /// them valid at Composio but out of the settings list).
+    pub mcp_sessions: HashMap<String, crate::mcp::McpSessionRef>,
     /// Pending OAuth `state` values (CSRF protection).
     pub oauth_states: HashMap<String, crate::oauth::OAuthState>,
     /// Pending OAuth page picks (memory-only, never persisted): connect flows
@@ -282,6 +289,8 @@ impl std::fmt::Debug for Store {
             .field("sealed_tokens", &self.platform_tokens_enc.len())
             .field("oauth_states", &self.oauth_states.len())
             .field("oauth_picks", &self.oauth_picks.len())
+            .field("composio_pending", &self.composio_pending.len())
+            .field("mcp_sessions", &self.mcp_sessions.len())
             .field("database", &self.db.is_some())
             .field("r2", &self.r2.is_some())
             .finish_non_exhaustive()
@@ -1275,6 +1284,8 @@ pub fn blank_connections() -> Vec<PlatformConnection> {
         last_sync: None,
         media_count: 0,
         note: note.into(),
+        provider: String::new(),
+        composio_accounts: vec![],
     };
     vec![
         slot(
@@ -1283,6 +1294,9 @@ pub fn blank_connections() -> Vec<PlatformConnection> {
         ),
         slot("youtube", "Quota 10,000 units/day"),
         slot("tiktok", "Audited app required to publish"),
+        slot("linkedin", "Organizations and personal posts via Composio"),
+        slot("pinterest", "Boards and pins via Composio"),
+        slot("google_business", "Local posts and updates via Composio"),
     ]
 }
 
@@ -1663,6 +1677,9 @@ impl Store {
         let pick_window = Duration::minutes(crate::oauth::PICK_TTL_MIN);
         self.oauth_picks
             .retain(|_, p| now - p.created <= pick_window);
+        let connect_window = Duration::minutes(crate::composio::PENDING_TTL_MIN);
+        self.composio_pending
+            .retain(|_, p| now - p.created <= connect_window);
         self.login_attempts
             .retain(|_, a| now - a.window_start <= Duration::minutes(LOGIN_WINDOW_MIN));
         // Expired/revoked review links are kept for a short audit window, then
@@ -2126,6 +2143,8 @@ impl Store {
             last_sync: None,
             media_count: 0,
             note: String::new(),
+            provider: String::new(),
+            composio_accounts: Vec::new(),
         }
     }
 
@@ -2135,6 +2154,12 @@ impl Store {
         for workspace in &mut self.workspaces {
             if workspace.connections.is_empty() {
                 workspace.connections = blank_connections();
+                continue;
+            }
+            for slot in blank_connections() {
+                if !workspace.connections.iter().any(|c| c.id == slot.id) {
+                    workspace.connections.push(slot);
+                }
             }
         }
 
@@ -3477,6 +3502,9 @@ impl Store {
             },
             sessions: HashMap::new(),
             oauth: crate::oauth::OauthSettings::from_env(),
+            composio: crate::composio::ComposioSettings::from_env(),
+            composio_pending: HashMap::new(),
+            mcp_sessions: HashMap::new(),
             oauth_states: HashMap::new(),
             oauth_picks: HashMap::new(),
             platform_tokens: HashMap::new(),
