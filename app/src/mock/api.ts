@@ -1,16 +1,17 @@
 // Mock async API over the in-memory workbook store.
 // Every fetcher returns a copy (like a real API); swap with HTTP later.
 import {
-  posts, setup, ideas, hashtagGroups, metrics, txns, brand, uid, connections, workspaces, PERMISSIONS,
+  posts, setup, ideas, hashtagGroups, metrics, txns, brand, uid, connections, workspaces,
   content, contentSummary, campaigns, live, ads, adsFlags, linkPage,
 } from './db'
 import type {
   Post, SetupConfig, Idea, HashtagGroup, Metric, Txn, Brand, Status,
-  PlatformConnection, PlatformId, User, Permission,
+  PlatformConnection, PlatformId, User,
   Content, ContentRevision, ContentSummary, PublicContent, FontAsset, Campaign, WorkspaceSummary, LiveData,
   MockWorkspace, WorkspaceMembers, LinkPage, LinkPageInput,
   AdCampaign, AdsView,
 } from './db'
+import { PERMISSIONS, type Permission } from '@/core/domain'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthMode, OauthStatus, OauthStart, OauthPending, AccountInfo,
   ContentDraft, ContentPatchInput, CreatedAccount,

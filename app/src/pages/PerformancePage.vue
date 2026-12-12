@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { useAllPosts, useMetrics, useSetup, useImportMetrics, usePermission } from '@/core/queries'
 import { t } from '@/core/i18n'
-import { platformGoals, plus7 } from '@/mock/db'
+import { platformGoals, plus7 } from '@/core/domain'
 import BarChart from '@/components/ui/BarChart.vue'
 import MonthToggle from '@/components/ui/MonthToggle.vue'
 import TableFrame from '@/components/tables/TableFrame.vue'
