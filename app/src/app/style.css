@@ -2722,6 +2722,17 @@ textarea.field, textarea {
   transform: translateY(-0.5px);
   box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06);
 }
+.cal-chip[draggable='true'] {
+  cursor: grab;
+}
+.cal-chip.dragging {
+  opacity: 0.45;
+}
+.cal-day-cell.drop-target {
+  background: var(--wash);
+  outline: 2px dashed var(--ink);
+  outline-offset: -3px;
+}
 .cal-dot {
   width: 6px;
   height: 6px;

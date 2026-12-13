@@ -3,8 +3,12 @@
 //! The test needs a PostgreSQL database. In CI `DATABASE_URL` points at the
 //! service container; locally the test is skipped when the variable is absent.
 
-use content_planner_server::{db, repo};
-use serde_json::Value;
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use content_planner_server::{app, db, new_state, repo};
+use http_body_util::BodyExt;
+use serde_json::{json, Value};
+use tower::ServiceExt;
 
 /// The tests share one database, so serialize them instead of racing on the
 /// truncate at the start of each test.
@@ -206,4 +210,166 @@ async fn deleting_an_entity_prunes_its_normalized_row() {
         .expect("normalized marker present");
     assert_eq!(loaded.posts.len(), store.posts.len());
     assert!(!loaded.posts.iter().any(|post| post.id == removed.id));
+}
+
+async fn json_call(app: axum::Router, method: &str, uri: &str, body: Value) -> (StatusCode, Value) {
+    let res = app
+        .oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, value)
+}
+
+#[tokio::test]
+async fn planner_content_schedule_round_trip_survives_a_normalized_restart() {
+    let _guard = DB_LOCK.lock().await;
+    let Some(pool) = pool().await else {
+        eprintln!("skipping repo test: DATABASE_URL is not set");
+        return;
+    };
+
+    let state = new_state();
+    let app = app(state.clone());
+
+    let (status, idea) = json_call(
+        app.clone(),
+        "POST",
+        "/api/ideas",
+        json!({
+            "topic": "Persisted idea", "format": "Short-video",
+            "idea": "survives a restart", "link": "", "done": false
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let idea_id = idea["id"].as_str().expect("idea id").to_string();
+
+    let (status, promoted) = json_call(
+        app.clone(),
+        "POST",
+        &format!("/api/ideas/{idea_id}/promote?month=3&year=2026"),
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let post_id = promoted["id"].as_str().expect("post id").to_string();
+    assert_eq!(promoted["month"], 3);
+    assert_eq!(promoted["year"], 2026);
+
+    let (status, rescheduled) = json_call(
+        app.clone(),
+        "PATCH",
+        &format!("/api/posts/{post_id}"),
+        json!({ "date": "2026-04-02", "time": "14:30" }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rescheduled["date"], "2026-04-02");
+    assert_eq!(rescheduled["time"], "14:30");
+    assert_eq!(rescheduled["month"], 4);
+    assert_eq!(rescheduled["year"], 2026);
+
+    let (status, content) = json_call(
+        app.clone(),
+        "POST",
+        "/api/content",
+        json!({ "title": "Persisted article", "body": "Scheduling must survive." }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let content_id = content["id"].as_str().expect("content id").to_string();
+    let version = content["version"].as_i64().expect("content version");
+
+    let schedule_at = (chrono::Utc::now() + chrono::Duration::days(30))
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let (status, scheduled) = json_call(
+        app.clone(),
+        "POST",
+        &format!("/api/content/{content_id}/schedule"),
+        json!({ "version": version, "scheduledFor": schedule_at }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(scheduled["status"], "scheduled");
+    assert_eq!(scheduled["scheduledFor"], schedule_at);
+
+    let bytes = state
+        .read()
+        .await
+        .snapshot_bytes()
+        .expect("serialize live store");
+    repo::sync_snapshot(&pool, &bytes)
+        .await
+        .expect("sync planner round trip");
+    let loaded = repo::load_store(&pool)
+        .await
+        .expect("load normalized store")
+        .expect("normalized marker present");
+
+    let idea = loaded
+        .ideas
+        .iter()
+        .find(|row| row.id == idea_id)
+        .expect("idea survives the restart");
+    assert!(idea.done, "promotion marks the idea done");
+
+    let post = loaded
+        .posts
+        .iter()
+        .find(|row| row.id == post_id)
+        .expect("promoted post survives the restart");
+    assert_eq!(post.date.as_deref(), Some("2026-04-02"));
+    assert_eq!(post.time, "14:30");
+    assert_eq!(post.month, 4);
+    assert_eq!(post.year, 2026);
+
+    let content = loaded
+        .content
+        .iter()
+        .find(|row| row.id == content_id)
+        .expect("content survives the restart");
+    assert_eq!(content.status, "scheduled");
+    assert_eq!(content.scheduled_for.as_deref(), Some(schedule_at.as_str()));
+
+    let default_ws = content_planner_server::store::DEFAULT_WORKSPACE_ID;
+    let (idea_ws, idea_done): (String, bool) =
+        sqlx::query_as("SELECT workspace_id, done FROM ideas WHERE id = $1")
+            .bind(&idea_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read projected idea");
+    assert_eq!(idea_ws, default_ws);
+    assert!(idea_done);
+
+    let (post_ws, post_date, post_month, post_year): (String, Option<String>, i32, i32) =
+        sqlx::query_as("SELECT workspace_id, date, month, year FROM posts WHERE id = $1")
+            .bind(&post_id)
+            .fetch_one(&pool)
+            .await
+            .expect("read projected post");
+    assert_eq!(post_ws, default_ws);
+    assert_eq!(post_date.as_deref(), Some("2026-04-02"));
+    assert_eq!((post_month, post_year), (4, 2026));
+
+    let (content_ws, content_status, content_schedule): (String, String, Option<String>) =
+        sqlx::query_as(
+            "SELECT workspace_id, status, scheduled_for FROM content_items WHERE id = $1",
+        )
+        .bind(&content_id)
+        .fetch_one(&pool)
+        .await
+        .expect("read projected content");
+    assert_eq!(content_ws, default_ws);
+    assert_eq!(content_status, "scheduled");
+    assert_eq!(content_schedule.as_deref(), Some(schedule_at.as_str()));
 }

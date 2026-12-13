@@ -3,7 +3,7 @@
 // paired with an Agenda view for daily timeline focus.
 import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { usePosts } from '@/core/queries'
+import { usePosts, useUpdatePost, usePermission } from '@/core/queries'
 import { navDate, yearOfDate } from '@/core/navdate'
 import { monthOfDate } from '@/core/deeplink'
 import { deckFull } from '@/core/deck'
@@ -23,6 +23,42 @@ const isWide = computed(() => deckFull.value || wide.value)
 const month = ref<number>(new Date().getMonth() + 1)
 const year = ref<number>(new Date().getFullYear())
 const { data: posts, isPending, isError, error: loadError, refetch } = usePosts(month, year)
+const updatePost = useUpdatePost(month)
+const { can } = usePermission()
+const canWrite = computed(() => can('posts.write'))
+const draggingId = ref<string | null>(null)
+const dragOverDate = ref<string | null>(null)
+const moveError = ref('')
+
+function onDragStart(post: Post, event: DragEvent): void {
+  if (!canWrite.value) return
+  draggingId.value = post.id
+  moveError.value = ''
+  if (event.dataTransfer) {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData('text/plain', post.id)
+  }
+}
+
+function onDragEnd(): void {
+  draggingId.value = null
+  dragOverDate.value = null
+}
+
+async function dropOn(date: string): Promise<void> {
+  const id = draggingId.value
+  onDragEnd()
+  if (!id || !canWrite.value) return
+  const post = list.value.find((p) => p.id === id)
+  if (!post || post.date === date) return
+  moveError.value = ''
+  try {
+    await updatePost.mutateAsync({ id, patch: { date } })
+    selectDay(date)
+  } catch (e) {
+    moveError.value = e instanceof Error ? e.message : String(e)
+  }
+}
 
 // View mode: 'grid' (Month grid) or 'agenda' (daily timeline)
 const viewMode = ref<'grid' | 'agenda'>('grid')
@@ -268,6 +304,13 @@ function goAdd(date?: string): void {
       <p class="muted">Could not load calendar: {{ loadError?.message }}</p>
       <button type="button" class="btn" @click="() => refetch()">Retry</button>
     </div>
+    <div
+      v-if="moveError && !isPending && !isError"
+      class="m-3 px-3.5 py-2 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-700 text-xs font-medium"
+      role="alert"
+    >
+      Could not reschedule: {{ moveError }}
+    </div>
 
     <!-- VIEW 1: MONTH CALENDAR GRID FRAME -->
     <div v-else-if="viewMode === 'grid'" class="cal-frame">
@@ -290,8 +333,12 @@ function goAdd(date?: string): void {
           :class="{
             outside: !cell.isCurrentMonth,
             today: cell.isToday,
+            'drop-target': dragOverDate === cell.date,
           }"
           @click="selectDay(cell.date)"
+          @dragover.prevent="dragOverDate = cell.date"
+          @dragleave="dragOverDate === cell.date && (dragOverDate = null)"
+          @drop.prevent="dropOn(cell.date)"
         >
           <!-- Cell Header: Day Number -->
           <div class="flex items-center justify-between mb-1 flex-none">
@@ -314,7 +361,11 @@ function goAdd(date?: string): void {
               :key="p.id"
               type="button"
               class="cal-chip flex-none"
+              :class="{ dragging: draggingId === p.id }"
               :title="`${p.time || ''} · ${p.topic} (${p.status})`"
+              :draggable="canWrite"
+              @dragstart="onDragStart(p, $event)"
+              @dragend="onDragEnd"
               @click.stop="openPost(p)"
             >
               <span class="cal-dot" :class="statusDotClass(p.status)" />
