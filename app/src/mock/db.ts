@@ -1,5 +1,6 @@
 // Domain model transcribed from the workbook (01 §4, §7).
 // Sheets 01–12 share one schema; Set up drives every dropdown.
+import { PERMISSIONS } from '@/core/domain'
 
 export type Status = 'Start' | 'Design' | 'Dev' | 'Done'
 export type TxnKind = 'IN' | 'OUT'
@@ -37,26 +38,6 @@ export interface User {
   /** SaaS package for the signed-in account ("free" | "pro" | "business"). */
   plan?: string
 }
-
-export const PERMISSIONS = [
-  'setup.write',
-  'users.manage',
-  'posts.write',
-  'posts.lock',
-  'metrics.import',
-  'finance.write',
-  'brand.write',
-  'ideas.write',
-  'hashtags.write',
-  'platforms.manage',
-  'content.write',
-  'content.publish',
-  'content.delete',
-  'campaigns.write',
-  'campaigns.delete',
-] as const
-
-export type Permission = (typeof PERMISSIONS)[number]
 
 export interface Role {
   name: string
@@ -195,12 +176,6 @@ export interface LinkPage {
 /** Fields the builder writes; the server stamps `updatedAt`. */
 export type LinkPageInput = Omit<LinkPage, 'updatedAt'>
 
-export interface PlatformGoal {
-  platform: string
-  start: number
-  goal: number
-}
-
 export const MONTHS: number[] = Array.from({ length: 12 }, (_, i) => i + 1)
 export const MONTH_NAMES = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -209,12 +184,6 @@ export const MONTH_NAMES = [
 
 export function uid(prefix: string): string {
   return `${prefix}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-export function plus7(dateStr: string): string {
-  const d = new Date(dateStr + 'T00:00:00')
-  d.setDate(d.getDate() + 7)
-  return d.toISOString().slice(0, 10)
 }
 
 export function weekOfMonth(dateStr: string): number {
@@ -391,13 +360,6 @@ export const linkPage: LinkPage = {
   ],
   updatedAt: '2026-03-01 09:00',
 }
-
-export const platformGoals: PlatformGoal[] = [
-  { platform: 'Facebook', start: 18420, goal: 35000 },
-  { platform: 'Instagram', start: 12860, goal: 110000 },
-  { platform: 'TikTok', start: 9640, goal: 108000 },
-  { platform: 'Youtube', start: 4210, goal: 80000 },
-]
 
 // ---- workspaces ----
 /** A separate brand space; each owns its own connections and brand identity. */
