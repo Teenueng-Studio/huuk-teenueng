@@ -4692,7 +4692,12 @@ fn fresh_store_has_no_demo_data() {
     // Platform stubs stay, but disconnected and without demo handles.
     assert_eq!(fresh.workspaces.len(), 1);
     let fresh_conns = &fresh.workspaces[0].connections;
-    assert_eq!(fresh_conns.len(), 3);
+    let standard_ids: Vec<String> = content_planner_server::store::blank_connections()
+        .into_iter()
+        .map(|slot| slot.id)
+        .collect();
+    let fresh_ids: Vec<String> = fresh_conns.iter().map(|slot| slot.id.clone()).collect();
+    assert_eq!(fresh_ids, standard_ids);
     assert!(fresh_conns
         .iter()
         .all(|c| c.status == "disconnected" && c.handle.is_empty()));
@@ -5080,7 +5085,10 @@ async fn workspaces_crud_scopes_brand_and_platforms() {
     assert!(ws_b.starts_with("ws-"));
     assert_eq!(created["name"], "Client B");
     assert_eq!(created["connected"], 0);
-    assert_eq!(created["total"], 3);
+    assert_eq!(
+        created["total"],
+        content_planner_server::store::blank_connections().len()
+    );
 
     // Rename it.
     let renamed = body_json(
@@ -5451,7 +5459,10 @@ async fn v1_snapshot_migrates_into_default_workspace() {
     let ws = &store.workspaces[0];
     assert_eq!(ws.id, content_planner_server::store::DEFAULT_WORKSPACE_ID);
     assert_eq!(ws.brand.channel, "Studio Channel");
-    assert_eq!(ws.connections.len(), 3);
+    assert_eq!(
+        ws.connections.len(),
+        content_planner_server::store::blank_connections().len()
+    );
     assert!(ws
         .connections
         .iter()
@@ -5494,10 +5505,14 @@ async fn separate_facebook_and_instagram_slots_migrate_to_one_meta() {
     let _ = std::fs::remove_file(&path);
 
     let conns = &store.workspaces[0].connections;
+    let expected_ids: Vec<String> = content_planner_server::store::blank_connections()
+        .into_iter()
+        .map(|slot| slot.id)
+        .collect();
     assert_eq!(
-        conns.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(),
-        ["meta", "youtube", "tiktok"],
-        "instagram is folded into the single Meta connection"
+        conns.iter().map(|c| c.id.clone()).collect::<Vec<_>>(),
+        expected_ids,
+        "instagram is folded into the single Meta connection and standard slots stay"
     );
     let meta = conns.iter().find(|c| c.id == "meta").unwrap();
     assert_eq!(meta.status, "connected");
