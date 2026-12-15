@@ -365,6 +365,7 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(handlers::duplicate_ad_campaign),
         )
         .route("/api/ads/boost", post(handlers::create_ad_boost))
+        .route("/api/ads/campaigns", post(handlers::create_ad_campaign))
         .route(
             "/api/txns",
             get(handlers::list_txns).post(handlers::add_txn),

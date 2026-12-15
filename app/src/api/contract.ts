@@ -102,6 +102,18 @@ export interface PuguSyncState {
   audit: PuguAuditEntry[]
 }
 
+export interface CreateAdCampaignInput {
+  name: string
+  objective: string
+  dailyBudget?: number
+  lifetimeBudget?: number
+  countries: string[]
+  link: string
+  message: string
+  imageUrl?: string
+  accountId?: string
+}
+
 export interface OauthStatus {
   platform: PlatformId
   mode: OauthMode
@@ -366,6 +378,7 @@ export interface Api {
     budget: { dailyBudget?: number; lifetimeBudget?: number },
   ): Promise<{ ok: boolean }>
   duplicateAdCampaign(id: string): Promise<{ campaignId: string }>
+  createAdCampaign(input: CreateAdCampaignInput): Promise<{ campaignId: string }>
   createAdBoost(input: {
     name: string
     objective: string

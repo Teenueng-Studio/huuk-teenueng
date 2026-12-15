@@ -8,7 +8,7 @@ import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import {
   useAds, useLive, usePlatforms, usePermission,
   useSyncAds, useSetAdsManage, useAdCampaignStatus, useAdCampaignBudget,
-  useDuplicateAdCampaign, useCreateAdBoost,
+  useDuplicateAdCampaign, useCreateAdBoost, useCreateAdCampaign,
 } from '@/core/queries'
 import { beginOAuth } from '@/core/oauth'
 import { t } from '@/core/i18n'
@@ -32,6 +32,7 @@ const status = useAdCampaignStatus()
 const budget = useAdCampaignBudget()
 const duplicate = useDuplicateAdCampaign()
 const boost = useCreateAdBoost()
+const createCampaign = useCreateAdCampaign()
 
 const actionError = ref('')
 const notice = ref('')
@@ -268,6 +269,76 @@ function submitBoost(): void {
 }
 
 const audit = computed(() => view.value?.audit ?? [])
+
+// ---- new campaign (paused; same 3 objectives as boost) ----
+const CAMPAIGN_OBJECTIVES = ['OUTCOME_AWARENESS', 'OUTCOME_TRAFFIC', 'OUTCOME_ENGAGEMENT']
+const campaignOpen = ref(false)
+const campaignForm = ref({
+  name: '',
+  objective: 'OUTCOME_TRAFFIC',
+  budgetKind: 'daily' as 'daily' | 'lifetime',
+  budget: '5.00',
+  countries: 'TH',
+  link: '',
+  message: '',
+  imageUrl: '',
+})
+function openCampaignCreate(): void {
+  clearMessages()
+  campaignForm.value = {
+    name: '',
+    objective: 'OUTCOME_TRAFFIC',
+    budgetKind: 'daily',
+    budget: activeAccount.value?.currency === 'THB' ? '5.00' : '5.00',
+    countries: activeAccount.value?.currency === 'THB' ? 'TH' : '',
+    link: '',
+    message: '',
+    imageUrl: '',
+  }
+  campaignOpen.value = true
+}
+function submitCampaignCreate(): void {
+  const form = campaignForm.value
+  const major = Number.parseFloat(form.budget)
+  if (!form.name.trim()) {
+    actionError.value = t('ads.boostNameRequired')
+    return
+  }
+  if (!Number.isFinite(major) || major <= 0) {
+    actionError.value = t('ads.budgetInvalid')
+    return
+  }
+  const countries = form.countries
+    .split(',')
+    .map((c) => c.trim().toUpperCase())
+    .filter(Boolean)
+  if (!countries.length) {
+    actionError.value = t('ads.boostCountriesRequired')
+    return
+  }
+  if (!form.link.trim()) {
+    actionError.value = t('ads.campaignLinkRequired')
+    return
+  }
+  if (!form.message.trim()) {
+    actionError.value = t('ads.campaignMessageRequired')
+    return
+  }
+  const minor = Math.round(major * 100)
+  void run(async () => {
+    await createCampaign.mutateAsync({
+      name: form.name.trim(),
+      objective: form.objective,
+      ...(form.budgetKind === 'daily' ? { dailyBudget: minor } : { lifetimeBudget: minor }),
+      countries,
+      link: form.link.trim(),
+      message: form.message.trim(),
+      imageUrl: form.imageUrl.trim() || undefined,
+      accountId: activeAccount.value?.id,
+    })
+    campaignOpen.value = false
+  }, t('ads.campaignCreated'))
+}
 </script>
 
 <template>
@@ -290,6 +361,10 @@ const audit = computed(() => view.value?.audit ?? [])
         <button v-if="campaigns.length" class="btn ads-boost w-auto px-4" :disabled="!canWrite || !boostPosts.length"
           :title="canWrite ? '' : t('ads.manageNeeded')" @click="openBoost()">
           {{ t('ads.boost') }}
+        </button>
+        <button class="btn w-auto px-4" :disabled="!canWrite"
+          :title="canWrite ? '' : t('ads.manageNeeded')" @click="openCampaignCreate()">
+          {{ t('ads.campaignNew') }}
         </button>
       </div>
 
@@ -581,6 +656,58 @@ const audit = computed(() => view.value?.audit ?? [])
             {{ t('ads.boostCreate') }}
           </button>
           <button class="btn" @click="boostOpen = false">{{ t('ads.cancel') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- new campaign dialog -->
+    <div v-if="campaignOpen" class="fixed inset-0 z-60 grid place-items-center bg-black/35" @click.self="campaignOpen = false">
+      <div class="panel ads-dialog dialog-sheet overflow-auto" role="dialog" aria-modal="true">
+        <h3>{{ t('ads.campaignTitle') }}<InfoTip :text="t('ads.campaignHint')" /></h3>
+        <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+          <span>{{ t('ads.boostName') }}</span>
+          <input v-model="campaignForm.name" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit" maxlength="120" />
+        </label>
+        <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+          <span>{{ t('ads.objective') }}</span>
+          <select v-model="campaignForm.objective" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit">
+            <option v-for="o in CAMPAIGN_OBJECTIVES" :key="o" :value="o">{{ o }}</option>
+          </select>
+        </label>
+        <div class="grid2">
+          <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+            <span>{{ t('ads.budgetKind') }}</span>
+            <select v-model="campaignForm.budgetKind" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit">
+              <option value="daily">{{ t('ads.daily') }}</option>
+              <option value="lifetime">{{ t('ads.lifetime') }}</option>
+            </select>
+          </label>
+          <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+            <span>{{ t('ads.budgetAmount') }} ({{ currency }})</span>
+            <input v-model="campaignForm.budget" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit" type="number" min="0" step="0.01" />
+          </label>
+        </div>
+        <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+          <span>{{ t('ads.boostCountries') }}</span>
+          <input v-model="campaignForm.countries" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit" placeholder="TH" />
+        </label>
+        <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+          <span>{{ t('ads.campaignLink') }}</span>
+          <input v-model="campaignForm.link" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit" type="url" placeholder="https://" />
+        </label>
+        <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+          <span>{{ t('ads.campaignMessage') }}</span>
+          <textarea v-model="campaignForm.message" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit" rows="3" maxlength="2200" />
+        </label>
+        <label class="flex flex-col gap-1 mt-2.5 text-sm-minus">
+          <span>{{ t('ads.campaignImage') }}</span>
+          <input v-model="campaignForm.imageUrl" class="py-1.5 px-2.5 border border-line rounded-lg bg-surface font-inherit" type="url" placeholder="https://" />
+        </label>
+        <div class="row mt">
+          <button class="btn btn-primary" :disabled="createCampaign.isPending.value" @click="submitCampaignCreate">
+            {{ t('ads.boostCreate') }}
+          </button>
+          <button class="btn" @click="campaignOpen = false">{{ t('ads.cancel') }}</button>
         </div>
       </div>
     </div>

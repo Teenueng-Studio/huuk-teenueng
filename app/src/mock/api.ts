@@ -14,7 +14,7 @@ import type {
 import { PERMISSIONS, type Permission } from '@/core/domain'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthMode, OauthStatus, OauthStart, OauthPending, AccountInfo,
-  PuguLinkStatus, BrandBrainView, PuguSyncState, ComposioToolkit,
+  PuguLinkStatus, BrandBrainView, PuguSyncState, ComposioToolkit, CreateAdCampaignInput,
   ContentDraft, ContentPatchInput, CreatedAccount,
   PublicReview, ReviewComment, ReviewCommentInput, ReviewCommentResult, ReviewDecision,
   ReviewDecisionInput, ReviewDecisionResult, ReviewLinkCreateOptions, ReviewLinkCreated, ReviewLinkSummary,
@@ -1271,6 +1271,45 @@ export async function duplicateAdCampaign(id: string): Promise<{ campaignId: str
   return { campaignId: copyId }
 }
 
+export async function createAdCampaign(input: CreateAdCampaignInput): Promise<{ campaignId: string }> {
+  requirePerm('platforms.manage')
+  if (!adsFlags.manage) throw new Error('turn on campaign management for this workspace first')
+  const name = input.name.trim()
+  if (!name) throw new Error('name is required')
+  const hasDaily = (input.dailyBudget ?? 0) > 0
+  const hasLifetime = (input.lifetimeBudget ?? 0) > 0
+  if (hasDaily === hasLifetime) throw new Error('provide exactly one positive budget (dailyBudget or lifetimeBudget)')
+  if (!input.countries.length) throw new Error('pick at least one country to target')
+  if (!input.message.trim()) throw new Error('message is required')
+  if (!/^https?:\/\//.test(input.link)) throw new Error('link must be an http(s) URL')
+  if (!['OUTCOME_AWARENESS', 'OUTCOME_TRAFFIC', 'OUTCOME_ENGAGEMENT'].includes(input.objective.toUpperCase())) {
+    throw new Error(`objective ${input.objective} is not supported yet`)
+  }
+  const account = ads.accounts[0]
+  if (!account) throw new Error('sync Meta Ads first')
+  await wait(800)
+  const campaignId = `cmp-ads-${Math.random().toString(36).slice(2, 8)}`
+  ads.campaigns.unshift({
+    id: campaignId,
+    accountId: account.id,
+    name,
+    objective: input.objective.toUpperCase(),
+    status: 'PAUSED',
+    effectiveStatus: 'PAUSED',
+    buyingType: 'AUCTION',
+    dailyBudget: input.dailyBudget ?? 0,
+    lifetimeBudget: input.lifetimeBudget ?? 0,
+    budgetRemaining: (input.dailyBudget ?? 0) + (input.lifetimeBudget ?? 0),
+    bidStrategy: 'LOWEST_COST_WITHOUT_CAP',
+    specialAdCategories: ['NONE'],
+    startTime: new Date().toISOString(),
+    stopTime: '',
+    createdTime: new Date().toISOString(),
+  })
+  pushAdsAudit('campaign created', campaignId, 'paused')
+  return { campaignId }
+}
+
 export async function createAdBoost(input: {
   name: string
   objective: string
@@ -2217,7 +2256,7 @@ const _api: Api = {
   listWorkspaces, createWorkspace, renameWorkspace, deleteWorkspace,
   listWorkspaceMembers, addWorkspaceMember, removeWorkspaceMember,
   listPlatforms, getLive, getAds, syncAds, setAdsManage, setAdCampaignStatus, setAdCampaignBudget,
-  duplicateAdCampaign, createAdBoost,
+  duplicateAdCampaign, createAdBoost, createAdCampaign,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
   getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain,
   getPuguSyncState, retryPuguSync,

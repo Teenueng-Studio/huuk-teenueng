@@ -191,3 +191,59 @@ describe('AdsPage', () => {
     expect(ads.audit[0].action).toBe('boost created')
   })
 })
+
+describe('createAdCampaign (mock)', () => {
+  const api = () => import('@/mock/api')
+
+  beforeEach(resetSeed)
+
+  it('rejects missing opt-in, bad budgets, and unsupported objectives', async () => {
+    const { createAdCampaign } = await api()
+    const base = {
+      name: 'Launch',
+      objective: 'OUTCOME_TRAFFIC',
+      dailyBudget: 500,
+      countries: ['TH'],
+      link: 'https://example.com/launch',
+      message: 'Launch day',
+    }
+    await expect(createAdCampaign(base)).rejects.toThrow(/management/)
+    adsFlags.manage = true
+    try {
+      await expect(createAdCampaign({ ...base, name: '  ' })).rejects.toThrow(/name/)
+      await expect(createAdCampaign({ ...base, dailyBudget: 0 })).rejects.toThrow(/budget/)
+      await expect(
+        createAdCampaign({ ...base, dailyBudget: 500, lifetimeBudget: 1000 }),
+      ).rejects.toThrow(/exactly one/)
+      await expect(createAdCampaign({ ...base, countries: [] })).rejects.toThrow(/country/)
+      await expect(createAdCampaign({ ...base, link: 'notaurl' })).rejects.toThrow(/http/)
+      await expect(
+        createAdCampaign({ ...base, objective: 'OUTCOME_SALES' }),
+      ).rejects.toThrow(/not supported/)
+    } finally {
+      adsFlags.manage = false
+    }
+  })
+
+  it('creates a paused campaign and audits it', async () => {
+    const { createAdCampaign } = await api()
+    adsFlags.manage = true
+    try {
+      const before = ads.campaigns.length
+      const result = await createAdCampaign({
+        name: 'Launch',
+        objective: 'OUTCOME_TRAFFIC',
+        lifetimeBudget: 30000,
+        countries: ['TH'],
+        link: 'https://example.com/launch',
+        message: 'Launch day',
+      })
+      expect(result.campaignId).toBeTruthy()
+      expect(ads.campaigns.length).toBe(before + 1)
+      expect(ads.campaigns[0].status).toBe('PAUSED')
+      expect(ads.audit[0]?.action).toBe('campaign created')
+    } finally {
+      adsFlags.manage = false
+    }
+  })
+})
