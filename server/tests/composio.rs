@@ -553,6 +553,61 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
         assert!(tiktok.composio_accounts.is_empty());
     }
 
+    // Threads (#16): the generic Connect Link path, mirroring TikTok above.
+    // The platform flow earlier already proved Threads publishing works.
+    let threads_connect = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/composio/threads/connect")
+                .body(axum::body::Body::empty())
+                .expect("threads connect request"),
+        )
+        .await
+        .expect("threads connect response");
+    assert_eq!(threads_connect.status(), StatusCode::OK);
+    let threads_cookie = cookie_token(&threads_connect);
+
+    let threads_complete = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/composio/complete/{threads_cookie}"))
+                .header(
+                    "cookie",
+                    format!("cp_platform_oauth_state={threads_cookie}"),
+                )
+                .body(axum::body::Body::empty())
+                .expect("threads complete request"),
+        )
+        .await
+        .expect("threads complete response");
+    assert_eq!(threads_complete.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        threads_complete
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.test/#/profile?oauth=threads&status=ok")
+    );
+    {
+        let store = state.read().await;
+        let threads = store
+            .workspace("ws-default")
+            .expect("workspace")
+            .connections
+            .iter()
+            .find(|connection| connection.id == "threads")
+            .expect("threads connection");
+        assert_eq!(threads.provider, "composio");
+        assert!(threads.active_composio_account("threads").is_some());
+        assert!(
+            !store.has_platform_token("ws-default", "threads"),
+            "Threads must not create local provider tokens"
+        );
+    }
+
     let disconnect = router
         .oneshot(
             Request::builder()
