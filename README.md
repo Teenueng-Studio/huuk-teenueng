@@ -156,6 +156,21 @@ docker compose -f deploy/docker-compose.prod.yml run --rm migration
 docker compose -f deploy/docker-compose.prod.yml up -d --build
 ```
 
+### 3. Launch access (invite-only, capped)
+
+Launch decision (#39), enforced in code and reflected in the UI:
+
+- **Registration is closed by default**: `ALLOW_REGISTRATION=false` (see
+  `deploy/.env.vm.example`). The Owner account is created from
+  `ADMIN_EMAIL`/`ADMIN_PASSWORD` on first boot; everyone else joins by member
+  invite. The Register page renders an invite-only notice when closed.
+- **Account cap**: `MAX_ACCOUNTS=20` (`server/src/store.rs`) — registration,
+  login and admin-created accounts all reject past 20 with an explicit error.
+- **Plans**: `free` (default), `starter`, `growth`, `agency`, `enterprise`
+  (`server/src/billing.rs`; legacy `pro`→`growth`, `business`→`agency` aliases
+  are normalized). Social publishing requires `agency` or above; the landing
+  and plans pages use the same names, so the copy matches what ships.
+
 ---
 
 ## Developer Commands (`justfile`)
