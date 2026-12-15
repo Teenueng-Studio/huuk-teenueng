@@ -1318,6 +1318,9 @@ pub fn blank_workspace_for(id: &str, name: &str, owner: &str) -> Workspace {
         live: crate::model::LiveData::default(),
         ads: crate::model::AdsData::default(),
         ads_manage: false,
+        pugu_workspace_id: String::new(),
+        pugu_workspace_name: String::new(),
+        pugu_linked_at: None,
         link_page: crate::model::LinkPage::default(),
     }
 }
@@ -3438,6 +3441,9 @@ impl Store {
                 live: seed_live(),
                 ads: seed_ads(),
                 ads_manage: false,
+                pugu_workspace_id: String::new(),
+                pugu_workspace_name: String::new(),
+                pugu_linked_at: None,
                 link_page: crate::model::LinkPage {
                     title: "Studio Channel".into(),
                     bio: "Slow living, honest reviews — links to everything we make.".into(),

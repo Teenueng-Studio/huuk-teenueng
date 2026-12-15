@@ -738,6 +738,15 @@ pub struct Workspace {
     /// budgets, create). Writes stay impossible until this is true.
     #[serde(default)]
     pub ads_manage: bool,
+    /// Linked Pugu workspace for the Brand Brain / content-calendar
+    /// integration (#44). Empty = not linked; snapshots without these fields
+    /// load unchanged.
+    #[serde(default)]
+    pub pugu_workspace_id: String,
+    #[serde(default)]
+    pub pugu_workspace_name: String,
+    #[serde(default)]
+    pub pugu_linked_at: Option<String>,
     /// The workspace's public link-in-bio page (`/#/l/{slug}`).
     #[serde(default)]
     pub link_page: LinkPage,
