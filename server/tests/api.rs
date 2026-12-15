@@ -569,6 +569,63 @@ async fn ads_manage_opt_in_gates_writes() {
 }
 
 #[tokio::test]
+async fn disconnecting_meta_revokes_ads_management_opt_in() {
+    let state = new_state();
+    {
+        // Mock-connect a Meta Page (no credentials in tests), then opt in.
+        let mut store = state.write().await;
+        store.oauth_states.insert(
+            "st-meta".into(),
+            content_planner_server::oauth::OAuthState::new(
+                "meta",
+                content_planner_server::store::DEFAULT_WORKSPACE_ID,
+            ),
+        );
+    }
+    let app = app(state);
+    let callback = get_with_cookie(
+        app.clone(),
+        "/api/oauth/meta/callback?code=demo&state=st-meta",
+        "cp_platform_oauth_state=st-meta",
+    )
+    .await;
+    assert_eq!(callback.status(), StatusCode::SEE_OTHER);
+    let res = send(
+        app.clone(),
+        "POST",
+        "/api/ads/manage",
+        serde_json::json!({ "enabled": true }),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+
+    // Disconnecting Meta must not silently keep write access: the next write
+    // needs a fresh explicit opt-in after reconnecting.
+    let res = send(
+        app.clone(),
+        "POST",
+        "/api/platforms/meta/disconnect",
+        serde_json::json!({}),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let ads = body_json(get(app.clone(), "/api/ads").await).await;
+    assert_eq!(ads["canManage"], false);
+    let res = send(
+        app.clone(),
+        "POST",
+        "/api/ads/campaigns/cmp-ads-1/status",
+        serde_json::json!({ "status": "PAUSED" }),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    assert!(body_json(res).await["error"]
+        .as_str()
+        .unwrap()
+        .contains("management"));
+}
+
+#[tokio::test]
 async fn ads_writes_validate_input_before_touching_the_api() {
     let app = app(new_state());
     send(
