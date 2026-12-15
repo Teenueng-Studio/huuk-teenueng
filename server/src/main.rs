@@ -307,6 +307,29 @@ fn warn_about_risky_configuration(store: &Store) {
             );
         }
     }
+
+    // Production Composio key posture (#21): project key for REST, a separate
+    // scoped key for MCP, and fail-closed MCP when the scoped key is absent.
+    // Key values are never printed — only which variable to fix.
+    if store.composio.configured() {
+        if store.composio.uses_user_key() {
+            eprintln!(
+                "warning: COMPOSIO_API_KEY is a user-level (uak_) key and reaches every \
+                 project the user can access — use a project (ak_) key in production"
+            );
+        }
+        if store.composio.mcp_key_reuses_project_key() {
+            eprintln!(
+                "warning: COMPOSIO_MCP_API_KEY must differ from COMPOSIO_API_KEY — \
+                 use a scoped key (Session management + Session tool execution only)"
+            );
+        } else if !store.composio.has_mcp_key() {
+            eprintln!(
+                "warning: COMPOSIO_MCP_API_KEY is not set — MCP sessions are disabled \
+                 (fail closed); the project key is never sent to MCP clients"
+            );
+        }
+    }
 }
 
 /// Promotes due scheduled content every 30 s. The read handlers still perform a

@@ -8,9 +8,9 @@ Composio and never enter the snapshot.
 
 | Key | Prefix | Used for |
 |---|---|---|
-| Project API key | `ak_...` | Recommended. REST v3.1: Connect Links, connected accounts, tools, sessions |
-| User key | `uak_...` | Works for local/owner verification (`x-user-api-key`); reaches every project the user can access |
-| Scoped MCP key | `ak_...` | Optional; returned to MCP clients so they never receive the full project key |
+| Project API key | `ak_...` | Required. REST v3.1: Connect Links, connected accounts, tools, sessions |
+| User key | `uak_...` | Local/owner verification only (`x-user-api-key`); reaches every project the user can access — never use in production |
+| Scoped MCP key | `ak_...` | Required for MCP. Session management + Session tool execution only; MCP fails closed without it |
 | Connect/session key | `ck_...` | **Not accepted** by the Platform REST API — it returns `401 APIKey_InvalidAPIKey` |
 
 Create the project key at **platform.composio.dev → Settings → Project
@@ -21,10 +21,38 @@ key prefix.
 ```env
 COMPOSIO_API_KEY=ak_...
 COMPOSIO_BASE_URL=https://backend.composio.dev/api/v3.1
-# Optional: Session management + Session tool execution only.
+# Required for MCP: Session management + Session tool execution only.
 COMPOSIO_MCP_API_KEY=ak_...
 PUBLIC_URL=https://app.example.com   # Composio must reach /api/oauth/*/complete/*
 ```
+
+### Production key hardening (#21)
+
+- Keys come only from the environment (production: the VM secret store via
+  `deploy/.env.vm`, never committed). The codebase contains placeholders
+  (`ak_...`, `uak_...`) only.
+- Nothing logs or returns the REST project key: `Debug` prints only
+  `configured`/`mcp_key` booleans, error strings redact both keys, and the
+  only key ever sent to a client is the scoped MCP key in `POST /api/mcp/session`.
+- Missing keys fail fast: REST without `COMPOSIO_API_KEY` reports
+  `Composio is not configured (set COMPOSIO_API_KEY)`; MCP without
+  `COMPOSIO_MCP_API_KEY` (or with it equal to the project key) is rejected —
+  the project key is never substituted.
+- Keys are scoped per workspace: every session uses `user_id = huuk:{workspace_id}`,
+  connected accounts live on that workspace's `PlatformConnection.composioAccounts`,
+  and MCP list/revoke filter by `workspace_id`.
+- Startup warnings (no key material printed): `uak_` REST key, missing MCP key,
+  MCP key equal to the project key.
+
+Rotation checklist (dashboard/VM access, out-of-band):
+
+1. Create the `ak_` project key and the scoped `COMPOSIO_MCP_API_KEY`.
+2. Write them into the gitignored `deploy/.env.vm`, restart, confirm the startup
+   warnings are gone.
+3. Revoke any exposed `uak_`, `ck_`, and `xver` tokens.
+4. Re-run `git grep -nE 'uak_[A-Za-z0-9_-]{10,}|ck_[A-Za-z0-9_-]{10,}'`; only
+   placeholders should remain. History check: `git log -p -S "ak_"` shows no
+   committed secret (only `ak_...` placeholders and `ak_test_*` test fixtures).
 
 ## 2. Auth Configs
 
