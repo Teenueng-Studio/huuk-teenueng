@@ -8,4 +8,9 @@ export type ContentRevision = { revision: number, savedAt: string, author: strin
  * Older revisions predate these fields; restoring one keeps the current
  * value when the snapshot does not carry it.
  */
-slug?: string | null, kind?: string | null, heroImageUrl?: string | null, };
+slug?: string | null, kind?: string | null, heroImageUrl?: string | null, 
+/**
+ * Older revisions predate the video asset; restoring one keeps the
+ * current value when the snapshot does not carry it.
+ */
+videoUrl?: string | null, };

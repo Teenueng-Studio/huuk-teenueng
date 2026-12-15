@@ -2104,6 +2104,41 @@ export async function publishContentSocial(
     }
   }
 
+  if (platform === 'x') {
+    const x = connections.find((x) => x.id === 'x')
+    if (!x || x.status !== 'connected' || !x.externalId) {
+      throw new Error('connect an X account with Composio before publishing')
+    }
+    const text = link ? `${message}\n\n${link}` : message
+    if (!text.trim()) throw new Error('text is required')
+    if (text.length > 280) throw new Error('x text is too long (max 280 characters)')
+    const postId = `post-${Date.now()}`
+    return {
+      platform: 'x',
+      externalId: postId,
+      url: `https://x.com/i/status/${postId}`,
+      publishedAt: nowIso(),
+    }
+  }
+
+  if (platform === 'tiktok') {
+    const tiktok = connections.find((x) => x.id === 'tiktok')
+    if (!tiktok || tiktok.status !== 'connected' || !tiktok.externalId) {
+      throw new Error('connect a TikTok account with Composio before publishing')
+    }
+    if (!c.videoUrl?.trim().startsWith('https://')) {
+      throw new Error('tiktok publishing needs a public video URL on this content')
+    }
+    if (message.length > 2200) throw new Error('tiktok caption is too long (max 2200 characters)')
+    const publishId = `pub-${Date.now()}`
+    return {
+      platform: 'tiktok',
+      externalId: publishId,
+      url: 'https://www.tiktok.com/@studio/video/123',
+      publishedAt: nowIso(),
+    }
+  }
+
   const meta = connections.find((x) => x.id === 'meta')
   if (!meta || meta.status !== 'connected' || !meta.externalId) {
     throw new Error('connect a Meta Page before publishing')

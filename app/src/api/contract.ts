@@ -246,7 +246,7 @@ export interface ReviewDecisionResult {
 }
 
 export interface SocialPublishInput {
-  platform?: 'facebook' | 'instagram' | 'threads'
+  platform?: 'facebook' | 'instagram' | 'threads' | 'x' | 'tiktok'
   message?: string
   link?: string
 }

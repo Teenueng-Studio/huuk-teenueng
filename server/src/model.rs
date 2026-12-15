@@ -1058,6 +1058,10 @@ pub struct Content {
     pub pugu_entry_ids: Vec<String>,
     #[serde(default)]
     pub pugu_entry_titles: Vec<String>,
+    /// Public https video asset for TikTok publishing (`TIKTOK_PUBLISH_VIDEO`
+    /// pulls it from this URL). Empty = no video attached.
+    #[serde(default)]
+    pub video_url: String,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -1206,6 +1210,11 @@ pub struct ContentRevision {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub hero_image_url: Option<String>,
+    /// Older revisions predate the video asset; restoring one keeps the
+    /// current value when the snapshot does not carry it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub video_url: Option<String>,
 }
 
 /// Lightweight list row (no body/revisions) for the studio sidebar.
@@ -1324,8 +1333,10 @@ pub struct ContentPatch {
     pub body: Option<String>,
     pub excerpt: Option<String>,
     pub hero_image_url: Option<String>,
+    pub hero_image_url: Option<String>,
     pub pugu_entry_ids: Option<Vec<String>>,
     pub pugu_entry_titles: Option<Vec<String>>,
+    pub video_url: Option<String>,
     pub tags: Option<Vec<String>>,
     pub seo_title: Option<String>,
     pub seo_description: Option<String>,
@@ -1362,6 +1373,9 @@ impl ContentPatch {
         }
         if let Some(v) = self.pugu_entry_titles {
             c.pugu_entry_titles = v;
+        }
+        if let Some(v) = self.video_url {
+            c.video_url = v;
         }
         if let Some(v) = self.tags {
             c.tags = v;

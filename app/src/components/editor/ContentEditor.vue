@@ -100,7 +100,7 @@ const planAllowsSocial = computed(() =>
 const canSocial = computed(() => canPublish.value && (!authRequired.value || planAllowsSocial.value))
 const socialConnected = computed(() =>
   Boolean(platforms.value?.some((platform) =>
-    (platform.id === 'meta' || platform.id === 'threads')
+    (platform.id === 'meta' || platform.id === 'threads' || platform.id === 'tiktok' || platform.id === 'x')
     && platform.status === 'connected'
     && platform.hasToken !== false,
   )),
@@ -125,6 +125,7 @@ interface Editable {
   heroImageUrl: string
   puguEntryIds: string[]
   puguEntryTitles: string[]
+  videoUrl: string
   tagsText: string
   seoTitle: string
   seoDescription: string
@@ -148,6 +149,7 @@ function fromContent(c: Content): Editable {
     heroImageUrl: c.heroImageUrl,
     puguEntryIds: [...(c.puguEntryIds ?? [])],
     puguEntryTitles: [...(c.puguEntryTitles ?? [])],
+    videoUrl: c.videoUrl ?? '',
     tagsText: c.tags.join(', '),
     seoTitle: c.seoTitle,
     seoDescription: c.seoDescription,
@@ -342,6 +344,7 @@ async function save(note?: string, silent = false): Promise<boolean> {
         heroImageUrl: value.heroImageUrl,
         puguEntryIds: [...value.puguEntryIds],
         puguEntryTitles: [...value.puguEntryTitles],
+        videoUrl: value.videoUrl,
         tags: parseTags(value.tagsText),
         seoTitle: value.seoTitle,
         seoDescription: value.seoDescription,
@@ -910,6 +913,14 @@ function formatStamp(stamp: string): string {
                   <span>{{ t('studio.heroHint') }}</span>
                 </div>
               </div>
+            </div>
+            <div class="studio-field">
+              <Label class="studio-field-label" html-for="studio-video">Video URL (TikTok)</Label>
+              <div class="studio-hero-input-row">
+                <Input id="studio-video" v-model="draft.videoUrl" :disabled="!canEdit" placeholder="https://…" />
+                <button v-if="draft.videoUrl" type="button" class="btn w-auto studio-small-btn" @click="draft.videoUrl = ''">{{ t('studio.clear') }}</button>
+              </div>
+              <span class="studio-counter">Public https video for TikTok publishing. Until the TikTok app passes review, posts stay private (SELF_ONLY) — see the Connections page.</span>
             </div>
           </div>
         </div>

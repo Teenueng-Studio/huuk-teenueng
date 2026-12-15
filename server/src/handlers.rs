@@ -5282,6 +5282,7 @@ fn push_revision(content: &mut Content, author: &str, note: &str) {
         slug: Some(content.slug.clone()),
         kind: Some(content.kind.clone()),
         hero_image_url: Some(content.hero_image_url.clone()),
+        video_url: Some(content.video_url.clone()),
     });
     if content.revisions.len() > MAX_CONTENT_REVISIONS {
         let excess = content.revisions.len() - MAX_CONTENT_REVISIONS;
@@ -5779,6 +5780,9 @@ pub async fn restore_content_revision(
     if let Some(hero) = revision.hero_image_url {
         candidate.hero_image_url = hero;
     }
+    if let Some(video) = revision.video_url {
+        candidate.video_url = video;
+    }
     // Never silently republish restored text.
     candidate.status = if matches!(revision.status.as_str(), "draft" | "review") {
         revision.status
@@ -5893,9 +5897,9 @@ async fn publish_content_social_inner(
     } else {
         body.platform.trim()
     };
-    if !matches!(platform, "facebook" | "instagram" | "threads" | "x") {
+    if !matches!(platform, "facebook" | "instagram" | "threads" | "x" | "tiktok") {
         return Err(ApiError::bad_request(
-            "supported publishing platforms: facebook, instagram, threads, x",
+            "supported publishing platforms: facebook, instagram, threads, x, tiktok",
         ));
     }
 
@@ -6105,6 +6109,40 @@ async fn publish_content_social_inner(
             )
             .await
             .map_err(|error| ApiError::bad_request(&format!("x publish failed: {error}")))?;
+            Ok(Json(json!(result)))
+        }
+        "tiktok" => {
+            // TikTok has no direct-OAuth publish path in Huuk: publishing
+            // always goes through the workspace's Composio account via
+            // PULL_FROM_URL, so the content needs a public video URL.
+            if !composio.configured() {
+                return Err(ApiError::bad_request(
+                    "connect a TikTok account with Composio before publishing",
+                ));
+            }
+            let account = store
+                .workspace(&ws_id)
+                .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "tiktok"))
+                .and_then(|connection| connection.active_composio_account("tiktok"))
+                .cloned()
+                .ok_or_else(|| {
+                    ApiError::bad_request(
+                        "connect a TikTok account with Composio before publishing",
+                    )
+                })?;
+            let owner = crate::composio::owner_id(&ws_id);
+            let caption = with_link(&message);
+            let video_url = content.video_url.clone();
+            drop(store);
+            let result = crate::social::publish_tiktok_composio(
+                &composio,
+                &owner,
+                &account.connected_account_id,
+                &video_url,
+                &caption,
+            )
+            .await
+            .map_err(|error| ApiError::bad_request(&format!("tiktok publish failed: {error}")))?;
             Ok(Json(json!(result)))
         }
         _ => {

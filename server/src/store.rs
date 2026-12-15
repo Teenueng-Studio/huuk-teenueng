@@ -1112,6 +1112,7 @@ byproduct of a calm routine, not the other way around.\n\nRead more on the [plan
         hero_image_url: String::new(),
         pugu_entry_ids: Vec::new(),
         pugu_entry_titles: Vec::new(),
+        video_url: String::new(),
         tags: vec!["routine".into(), "behind-the-scenes".into()],
         seo_title: "Slow mornings, better content".into(),
         seo_description: "A calm morning routine changed how we plan and publish content.".into(),
@@ -1137,6 +1138,7 @@ byproduct of a calm routine, not the other way around.\n\nRead more on the [plan
             slug: Some("slow-mornings".into()),
             kind: Some("article".into()),
             hero_image_url: Some(String::new()),
+            video_url: None,
         }],
     };
     let draft = Content {
@@ -1150,6 +1152,7 @@ byproduct of a calm routine, not the other way around.\n\nRead more on the [plan
         hero_image_url: String::new(),
         pugu_entry_ids: Vec::new(),
         pugu_entry_titles: Vec::new(),
+        video_url: String::new(),
         tags: vec!["behind-the-scenes".into()],
         seo_title: String::new(),
         seo_description: String::new(),
@@ -1173,6 +1176,7 @@ byproduct of a calm routine, not the other way around.\n\nRead more on the [plan
         hero_image_url: String::new(),
         pugu_entry_ids: Vec::new(),
         pugu_entry_titles: Vec::new(),
+        video_url: String::new(),
         tags: vec!["launch".into(), "event".into()],
         seo_title: "March launch".into(),
         seo_description: "Spring collection launching March 1.".into(),

@@ -823,6 +823,131 @@ pub async fn publish_threads_composio(
     })
 }
 
+/// TikTok captions are capped at 2200 UTF-16 runes by the provider.
+pub const MAX_TIKTOK_CAPTION_CHARS: usize = 2200;
+
+/// PULL_FROM_URL only works for hosts verified in the TikTok Developer Portal
+/// (`403 url_ownership_unverified` otherwise), so the video URL must be public
+/// https. Chunked FILE_UPLOAD is a documented follow-up, not a silent fallback.
+fn check_tiktok_video_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("tiktok publishing needs a public video URL on this content".into());
+    }
+    if !trimmed.starts_with("https://") {
+        return Err("tiktok video URL must be a public https URL".into());
+    }
+    Ok(trimmed)
+}
+
+/// Picks a real privacy level from the creator's options. Unaudited apps only
+/// ever get `SELF_ONLY`, so guessing `PUBLIC_TO_EVERYONE` would fail.
+fn pick_tiktok_privacy(options: &[String]) -> String {
+    if options.iter().any(|option| option == "PUBLIC_TO_EVERYONE") {
+        return "PUBLIC_TO_EVERYONE".to_string();
+    }
+    options
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "SELF_ONLY".to_string())
+}
+
+/// Publishes a video to TikTok through Composio (`TIKTOK_PUBLISH_VIDEO`,
+/// PULL_FROM_URL) and polls `TIKTOK_FETCH_PUBLISH_STATUS` until the provider
+/// finishes transcoding. Returns the share URL when TikTok reports one.
+pub async fn publish_tiktok_composio(
+    composio: &crate::composio::ComposioSettings,
+    owner: &str,
+    connected_account_id: &str,
+    video_url: &str,
+    caption: &str,
+) -> Result<SocialPublishResult, String> {
+    let video_url = check_tiktok_video_url(video_url)?;
+    let caption = caption.trim();
+    if caption.chars().count() > MAX_TIKTOK_CAPTION_CHARS {
+        return Err(format!(
+            "tiktok caption is too long (max {MAX_TIKTOK_CAPTION_CHARS} characters)"
+        ));
+    }
+    // Read-before-post: the valid privacy levels are only discoverable here.
+    let creator = composio
+        .execute(
+            "TIKTOK_QUERY_CREATOR_INFO",
+            owner,
+            connected_account_id,
+            serde_json::json!({}),
+        )
+        .await?;
+    let options: Vec<String> = crate::composio::find_array(&creator, "privacy_level_options", 3)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let privacy_level = pick_tiktok_privacy(&options);
+    let published = composio
+        .execute(
+            "TIKTOK_PUBLISH_VIDEO",
+            owner,
+            connected_account_id,
+            serde_json::json!({
+                "video_url": video_url,
+                "caption": caption,
+                "privacy_level": privacy_level,
+            }),
+        )
+        .await?;
+    let publish_id = crate::composio::string_at(&published, &["publish_id", "id"])
+        .ok_or_else(|| "tiktok publish response did not include a publish id".to_string())?
+        .to_string();
+    // `video/init` returning 200 only queues transcoding; poll until TikTok
+    // reports a terminal state instead of marking the post published early.
+    let mut last_status = String::new();
+    for attempt in 0..12 {
+        let status = composio
+            .execute(
+                "TIKTOK_FETCH_PUBLISH_STATUS",
+                owner,
+                connected_account_id,
+                serde_json::json!({ "publish_id": publish_id }),
+            )
+            .await?;
+        last_status = crate::composio::string_at(&status, &["status", "publish_status"])
+            .unwrap_or("")
+            .to_string();
+        match last_status.as_str() {
+            "PUBLISH_COMPLETE" | "SEND_TO_USER_INBOX" => {
+                let url = crate::composio::find_string(&status, "share_url", 3)
+                    .filter(|url| url.starts_with("https://"))
+                    .map(str::to_string)
+                    .unwrap_or_else(|| "https://www.tiktok.com/".to_string());
+                return Ok(SocialPublishResult {
+                    platform: "tiktok".into(),
+                    external_id: publish_id,
+                    url,
+                    published_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+                });
+            }
+            "FAILED" | "EXPIRED" | "REVOKED" => {
+                let message = crate::composio::find_string(&status, "error", 3)
+                    .or_else(|| crate::composio::find_string(&status, "message", 3))
+                    .unwrap_or("TikTok could not publish the video");
+                return Err(format!("tiktok publish failed: {message}"));
+            }
+            _ => {}
+        }
+        if attempt < 11 {
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+        }
+    }
+    Err(format!(
+        "tiktok is still processing the video (publish {publish_id}, last status {last_status}) — check the TikTok app inbox"
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -846,5 +971,25 @@ mod tests {
     #[test]
     fn plain_graph_id_falls_back_to_the_direct_url() {
         assert_eq!(permalink_for("456"), "https://www.facebook.com/456");
+    }
+
+    #[test]
+    fn tiktok_video_url_must_be_public_https() {
+        assert!(check_tiktok_video_url("").is_err());
+        assert!(check_tiktok_video_url("http://example.com/v.mp4").is_err());
+        assert_eq!(
+            check_tiktok_video_url("  https://example.com/v.mp4  ").unwrap(),
+            "https://example.com/v.mp4"
+        );
+    }
+
+    #[test]
+    fn tiktok_privacy_prefers_public_but_never_guesses() {
+        assert_eq!(
+            pick_tiktok_privacy(&["SELF_ONLY".into(), "PUBLIC_TO_EVERYONE".into()]),
+            "PUBLIC_TO_EVERYONE"
+        );
+        assert_eq!(pick_tiktok_privacy(&["SELF_ONLY".into()]), "SELF_ONLY");
+        assert_eq!(pick_tiktok_privacy(&[]), "SELF_ONLY");
     }
 }

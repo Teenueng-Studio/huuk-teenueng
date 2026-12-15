@@ -840,6 +840,7 @@ export interface Content {
   heroImageUrl: string
   puguEntryIds: string[]
   puguEntryTitles: string[]
+  videoUrl: string
   tags: string[]
   seoTitle: string
   seoDescription: string
@@ -903,6 +904,7 @@ export const content: Content[] = [
     heroImageUrl: '',
     puguEntryIds: [],
     puguEntryTitles: [],
+    videoUrl: '',
     tags: ['routine', 'behind-the-scenes'],
     seoTitle: 'Slow mornings, better content',
     seoDescription: 'A calm morning routine changed how we plan and publish content.',
@@ -933,6 +935,7 @@ export const content: Content[] = [
     heroImageUrl: '',
     puguEntryIds: [],
     puguEntryTitles: [],
+    videoUrl: '',
     tags: ['behind-the-scenes'],
     seoTitle: '',
     seoDescription: '',
@@ -956,6 +959,7 @@ export const content: Content[] = [
     heroImageUrl: '',
     puguEntryIds: [],
     puguEntryTitles: [],
+    videoUrl: '',
     tags: ['launch', 'event'],
     seoTitle: 'March launch',
     seoDescription: 'Spring collection launching March 1.',
