@@ -89,6 +89,29 @@ pub fn platform_for_toolkit(toolkit: &str) -> Option<&'static str> {
         .map(|spec| spec.platform)
 }
 
+/// Rewrites a raw Composio "missing Auth Config" failure into an actionable
+/// message naming the toolkit and where to create the one-time Auth Config.
+///
+/// Returns `None` when `raw` is some other failure so unrelated errors pass
+/// through untouched. The same helper serves every toolkit, so Threads (#16)
+/// and X (#17) can copy the TikTok pattern without new error plumbing.
+pub fn missing_auth_config_message(toolkit: &str, raw: &str) -> Option<String> {
+    let normalized = raw.to_lowercase().replace(['_', '-'], " ");
+    if !normalized.contains("auth config") {
+        return None;
+    }
+    let docs = if toolkit == "tiktok" {
+        "docs/COMPOSIO.md#tiktok-auth-config"
+    } else {
+        "docs/COMPOSIO.md#2-auth-configs"
+    };
+    Some(format!(
+        "{toolkit} is not connected yet: this Composio project has no {toolkit} \
+         Auth Config. Create the one-time Auth Config, then reconnect — no owner \
+         or personal account is used. See {docs}. (Composio: {raw})"
+    ))
+}
+
 /// Display label for a toolkit (used on the connections screen).
 pub fn toolkit_label(toolkit: &str) -> &str {
     match toolkit {
@@ -558,6 +581,8 @@ impl ComposioSettings {
     }
 
     /// Creates a session used only to mint Connect Links for one flow.
+    /// `user_id` is always `owner_id(workspace_id)`, so the session — and every
+    /// account connected through it — is scoped to one workspace.
     pub async fn create_session(&self, user_id: &str, toolkits: &[&str]) -> Result<String, String> {
         let body = json!({
             "user_id": user_id,
@@ -568,13 +593,20 @@ impl ComposioSettings {
         });
         let value = self
             .request(reqwest::Method::POST, "/tool_router/session", Some(body))
-            .await?;
+            .await
+            .map_err(|error| {
+                let label = toolkits.first().copied().unwrap_or("toolkit");
+                missing_auth_config_message(label, &error).unwrap_or(error)
+            })?;
         let parsed: SessionResponse = serde_json::from_value(value)
             .map_err(|_| "composio session response was missing session_id".to_string())?;
         Ok(parsed.session_id)
     }
 
-    /// Starts a Connect Link for one toolkit inside a session.
+    /// Starts a Connect Link for one toolkit inside a session. The OAuth
+    /// callback is bound to the workspace (and browser) through the pending
+    /// token in `oauth.rs`; only that workspace stores the account reference,
+    /// and Huuk never stores the provider token itself.
     pub async fn create_link(
         &self,
         session_id: &str,
@@ -591,7 +623,8 @@ impl ComposioSettings {
                 &format!("/tool_router/session/{session_id}/link"),
                 Some(body),
             )
-            .await?;
+            .await
+            .map_err(|error| missing_auth_config_message(toolkit, &error).unwrap_or(error))?;
         let parsed: LinkResponse = serde_json::from_value(value)
             .map_err(|_| "composio link response was missing its URL".to_string())?;
         Ok((parsed.redirect_url, parsed.connected_account_id))
@@ -894,6 +927,30 @@ mod tests {
         assert!(settings
             .base_url
             .starts_with("https://backend.composio.dev/api/v3"));
+    }
+
+    #[test]
+    fn missing_auth_config_errors_name_the_toolkit_and_docs() {
+        let raw = "composio 400 /tool_router/session: The following toolkits require \
+                   auth configs but none exist and cannot be auto-created";
+        let message = missing_auth_config_message("tiktok", raw).expect("mapped");
+        assert!(message.contains("tiktok"), "names the toolkit: {message}");
+        assert!(
+            message.contains("Auth Config"),
+            "explains the fix: {message}"
+        );
+        assert!(
+            message.contains("docs/COMPOSIO.md#tiktok-auth-config"),
+            "points at the TikTok setup: {message}"
+        );
+        let generic = missing_auth_config_message("threads", raw).expect("mapped");
+        assert!(generic.contains("docs/COMPOSIO.md#2-auth-configs"));
+    }
+
+    #[test]
+    fn unrelated_errors_pass_through_untouched() {
+        assert!(missing_auth_config_message("tiktok", "composio 500 /tools: boom").is_none());
+        assert!(missing_auth_config_message("tiktok", "").is_none());
     }
 
     fn settings_with_keys(rest: Option<&str>, mcp: Option<&str>) -> ComposioSettings {

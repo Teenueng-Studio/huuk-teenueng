@@ -70,12 +70,59 @@ were verified against the live Composio API.
 
 Without an Auth Config, session creation fails with
 `The following toolkits require auth configs but none exist and cannot be auto-created`.
-Create them with:
+Huuk rewrites that raw error into an actionable message naming the toolkit and
+this section (see `missing_auth_config_message`; unrelated errors pass through
+untouched). Create them with:
 
 ```sh
 composio dev auth-configs create huuk_instagram --toolkit instagram \
   --project-name teenuengstudio_workspace_first_project
 ```
+
+### TikTok Auth Config
+
+One-time setup (dashboard access required; no secrets go in the repo):
+
+1. Create a TikTok developer app with **Login Kit** + **Content Posting API**.
+   Scopes: `user.info.basic`, `user.info.profile`, `user.info.stats`,
+   `video.list`, `video.upload`, `video.publish`.
+2. Add the redirect URI `https://backend.composio.dev/api/v1/auth-apps/add`
+   to that TikTok app.
+3. Create a TikTok **Auth Config** in the Huuk Composio project with the app's
+   client key/secret.
+4. Verify per-workspace Connect: connect from a second workspace and confirm
+   the account reference stays on that workspace and revokes cleanly
+   (`POST /api/platforms/tiktok/disconnect` revokes at Composio and clears
+   only that workspace's reference). No owner or personal TikTok account is
+   used for customers; Huuk stores only the account reference, never the token.
+
+Public-posting audit (community notes from a passed Content Posting API review —
+validated against TikTok's Content Sharing Guidelines; no third-party service
+involved):
+
+- Direct Post (`video.publish`) review checks the live web UI: call
+  `/v2/post/publish/creator_info/query/` before publishing, display the
+  creator's nickname/avatar, render an **un-defaulted** privacy dropdown from
+  `privacy_level_options`, keep comment/duet/stitch toggles unchecked by
+  default, and include commercial-content disclosure controls. The audit
+  requires one continuous unedited screen recording: OAuth consent → connect →
+  publish → video visible on the TikTok profile.
+- Until Direct Post review clears, `video.publish` uploads are forced to
+  `SELF_ONLY` (private), the connected TikTok account itself must be private,
+  and uploads are capped at 5 users per 24h. `video.upload`
+  (`/v2/post/publish/inbox/video/init/`) is the interim path: clips land in
+  the creator's TikTok app inbox for manual posting without waiting on audit.
+- `PULL_FROM_URL` rejects unverified hosts with `403 url_ownership_unverified` —
+  verify the exact media domain/URL prefix in the TikTok Developer Portal or
+  use chunked `FILE_UPLOAD`. `video/init` returning `200` only queues
+  transcoding; poll `/v2/post/publish/status/fetch/` until `PUBLISH_COMPLETE`
+  (or `SEND_TO_USER_INBOX`) before marking a workspace post published.
+- Access tokens expire in 24h with rotating refresh tokens. Huuk stores no
+  tokens — Composio holds them — so no per-workspace refresh mutex is needed
+  in Huuk; concurrent uploads share the workspace's Composio account.
+
+Copy this pattern for Threads (#16) and X (#17): one Auth Config per toolkit,
+same per-workspace Connect callback binding, same disconnect flow.
 
 ## 3. Connect flow
 
