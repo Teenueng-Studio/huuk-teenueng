@@ -648,6 +648,7 @@ pub async fn ready(State(s): State<AppState>) -> Json<serde_json::Value> {
         "demoMode": store.demo_mode,
         "authRequired": store.setup.auth_required,
         "static": crate::static_dir().is_some(),
+        "pugu": if store.pugu.configured() { "configured" } else { "unconfigured" },
     }))
 }
 

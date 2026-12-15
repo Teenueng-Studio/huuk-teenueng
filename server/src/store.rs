@@ -228,6 +228,7 @@ pub struct Store {
     pub oauth: crate::oauth::OauthSettings,
     /// Composio project settings (from env; empty ⇒ direct-OAuth/mock mode).
     pub composio: crate::composio::ComposioSettings,
+    pub pugu: crate::pugu::PuguSettings,
     /// Pending Composio Connect Link attempts (memory-only, never persisted).
     pub composio_pending: HashMap<String, crate::composio::PendingConnect>,
     /// Active Composio session MCP endpoints (memory-only; a restart leaves
@@ -3503,6 +3504,7 @@ impl Store {
             sessions: HashMap::new(),
             oauth: crate::oauth::OauthSettings::from_env(),
             composio: crate::composio::ComposioSettings::from_env(),
+            pugu: crate::pugu::PuguSettings::from_env(),
             composio_pending: HashMap::new(),
             mcp_sessions: HashMap::new(),
             oauth_states: HashMap::new(),
