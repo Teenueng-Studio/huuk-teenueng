@@ -82,3 +82,34 @@ export async function beginOAuth(platform: PlatformId): Promise<string | null> {
     return e instanceof Error ? e.message : String(e)
   }
 }
+
+/** Connect readiness of one catalog row. Managed OAuth is always ready; an
+ * unmanaged toolkit is ready once its one-time Auth Config exists. */
+export type ToolkitConnectState = 'ready' | 'setup-needed'
+
+export function toolkitConnectState(toolkit: {
+  managed: boolean
+  hasAuthConfig: boolean
+}): ToolkitConnectState {
+  return toolkit.managed || toolkit.hasAuthConfig ? 'ready' : 'setup-needed'
+}
+
+/**
+ * Starts the generic Composio Connect Link for any `toolkit` and redirects the
+ * browser on success. Backend failures (e.g. the actionable missing-Auth-Config
+ * message) surface as the returned string; null means navigating away.
+ */
+export async function beginToolkitConnect(toolkit: string): Promise<string | null> {
+  try {
+    const res = await api.connectComposioToolkit(toolkit)
+    if (res.mode === 'redirect' && res.url) {
+      const target = safeAuthorizeUrl(res.url)
+      if (!target) return t('slogin.badRedirect')
+      window.location.href = target
+      return null
+    }
+    return t('slogin.notConfigured')
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}

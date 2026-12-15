@@ -2,7 +2,9 @@
 // Connections page — manage social platform accounts (Meta, YouTube, TikTok)
 // connected to this workspace without redundant nested cards.
 import { computed, ref } from 'vue'
-import { usePlatforms, useLive, useWorkspaces, useDisconnectPlatform, usePermission } from '@/core/queries'
+import { usePlatforms, useLive, useWorkspaces, useDisconnectPlatform, usePermission, useComposioToolkits } from '@/core/queries'
+import { beginToolkitConnect, toolkitConnectState } from '@/core/oauth'
+import type { ComposioToolkit } from '@/api/contract'
 import { activeWorkspaceId } from '@/core/workspace'
 import {
   PLATFORMS, profileUrl,
@@ -28,6 +30,32 @@ const canManage = computed(() => can('platforms.manage'))
 const loginFor = ref<PlatformId | null>(null)
 const confirmDisconnectId = ref<PlatformId | null>(null)
 const actionError = ref('')
+
+// Dynamic Composio connector catalog (#19): new toolkits appear here without a
+// frontend deploy. Managed toolkits (or ones with an Auth Config) connect
+// immediately; the rest show a setup hint until the operator creates the
+// one-time Auth Config.
+const { data: toolkits, isLoading: toolkitsLoading } = useComposioToolkits()
+const catalogError = ref('')
+const connectingToolkit = ref<string | null>(null)
+
+function toolkitBadge(tool: ComposioToolkit): string {
+  if (tool.managed) return 'Managed OAuth'
+  if (tool.hasAuthConfig) return 'Auth Config ready'
+  return 'Setup needed'
+}
+
+async function connectToolkit(slug: string): Promise<void> {
+  if (!canManage.value || connectingToolkit.value) return
+  connectingToolkit.value = slug
+  catalogError.value = ''
+  try {
+    const err = await beginToolkitConnect(slug)
+    if (err) catalogError.value = err
+  } finally {
+    connectingToolkit.value = null
+  }
+}
 
 function connectionOf(id: PlatformId) {
   if (id === 'instagram') {
@@ -304,6 +332,68 @@ function onToggleActive(id: PlatformId, event: Event): void {
           </template>
         </div>
       </div>
+    </div>
+
+    <!-- Connector catalog (dynamic Composio toolkits) -->
+    <div class="mt-8">
+      <div class="flex items-center gap-2 mb-4">
+        <div role="heading" aria-level="3" class="text-sm sm:text-base font-bold text-ink tracking-tight font-sans capitalize">
+          Connector catalog
+        </div>
+        <InfoTip text="Social connectors available through Composio. New toolkits appear here without a frontend deploy." />
+      </div>
+
+      <p v-if="catalogError" class="autherr text-xs text-danger mb-4" role="alert">{{ catalogError }}</p>
+
+      <div v-if="toolkitsLoading" class="text-xs text-muted">Loading connectors…</div>
+      <div v-else-if="toolkits?.length" class="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div
+          v-for="tool in toolkits"
+          :key="tool.slug"
+          class="border border-faint bg-surface rounded-xl p-5 flex flex-col justify-between transition-all hover:border-line hover:shadow-xs"
+        >
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-3">
+              <strong class="text-base font-bold text-ink">{{ tool.name }}</strong>
+              <span
+                class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border"
+                :class="{
+                  'bg-success-wash border-success text-success': toolkitConnectState(tool) === 'ready',
+                  'bg-wash border-faint text-muted': toolkitConnectState(tool) === 'setup-needed',
+                }"
+              >
+                {{ toolkitBadge(tool) }}
+              </span>
+            </div>
+            <div class="my-4 min-h-[72px]">
+              <div class="text-sm text-muted leading-relaxed">
+                {{ tool.description || `${tool.name} connector via Composio.` }}
+              </div>
+              <div class="text-2xs text-muted mt-1">{{ tool.toolsCount }} tools</div>
+            </div>
+          </div>
+
+          <div class="pt-4 mt-3 border-t border-faint">
+            <template v-if="toolkitConnectState(tool) === 'ready'">
+              <button
+                type="button"
+                class="btn btn-primary text-xs py-2 w-full inline-flex items-center justify-center gap-1.5"
+                :disabled="!canManage || connectingToolkit === tool.slug"
+                :title="canManage ? '' : t('auth.noPerm')"
+                @click="connectToolkit(tool.slug)"
+              >
+                <span>Connect {{ tool.name }}</span>
+              </button>
+            </template>
+            <template v-else>
+              <p class="m-0 text-2xs text-muted leading-snug">
+                Needs a one-time Auth Config in the Composio project — ask the operator to create it, then reconnect.
+              </p>
+            </template>
+          </div>
+        </div>
+      </div>
+      <div v-else class="text-xs text-muted">No connectors available — check that Composio is configured on the server.</div>
     </div>
 
     <!-- Security & Workspace Integration Info Box -->

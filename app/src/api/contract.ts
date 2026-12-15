@@ -114,6 +114,17 @@ export interface OauthStart {
   url?: string
 }
 
+/** One row of the dynamic Composio connector catalog. */
+export interface ComposioToolkit {
+  slug: string
+  name: string
+  description: string
+  toolsCount: number
+  authSchemes: string[]
+  managed: boolean
+  hasAuthConfig: boolean
+}
+
 export interface OauthPick {
   handle: string
   external_id: string
@@ -377,6 +388,11 @@ export interface Api {
   /** Brand Brain sync (#45). */
   getBrandBrain(refresh?: boolean): Promise<BrandBrainView>
   applyBrandBrain(input: { voiceId?: string; audienceId?: string }): Promise<{ ok: boolean; voice?: string | null; audience?: string | null }>
+
+  /** Dynamic Composio connector catalog (backend `GET /api/composio/toolkits`). */
+  listComposioToolkits(): Promise<ComposioToolkit[]>
+  /** Generic Connect Link for any toolkit (backend `POST /api/composio/{toolkit}/connect`). */
+  connectComposioToolkit(toolkit: string): Promise<OauthStart>
 
   createAccount(v: { name: string; username?: string; email: string; role: string; password?: string }): Promise<CreatedAccount>
 
