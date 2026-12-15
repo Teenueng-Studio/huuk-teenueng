@@ -13,6 +13,7 @@ pub mod live;
 pub mod mcp;
 pub mod model;
 pub mod oauth;
+pub mod pugu;
 pub mod realtime;
 pub mod repo;
 pub mod review;
