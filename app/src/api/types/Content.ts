@@ -6,17 +6,17 @@ import type { ContentRevision } from "./ContentRevision";
  * `version` implements optimistic concurrency: PATCH/publish requests send the
  * version they last read and get a 409 when someone else saved in between.
  */
-export type Content = { id: string, title: string, slug: string, kind: string, status: string, body: string, excerpt: string, heroImageUrl: string,
+export type Content = { id: string, title: string, slug: string, kind: string, status: string, body: string, excerpt: string, heroImageUrl: string, 
 /**
  * Pugu Brand Brain entry references attached in the Studio picker
  * (parallel id/title lists; titles render the chips without a lookup).
  */
-puguEntryIds: Array<string>, puguEntryTitles: Array<string>,
+puguEntryIds: Array<string>, puguEntryTitles: Array<string>, 
 /**
  * Public https video asset for TikTok publishing (`TIKTOK_PUBLISH_VIDEO`
  * pulls it from this URL). Empty = no video attached.
  */
-videoUrl: string, tags: Array<string>, seoTitle: string, seoDescription: string, author: string, createdAt: string, updatedAt: string, publishedAt: string | null, scheduledFor: string | null,
+videoUrl: string, tags: Array<string>, seoTitle: string, seoDescription: string, author: string, createdAt: string, updatedAt: string, publishedAt: string | null, scheduledFor: string | null, 
 /**
  * Permalink returned by the provider on social publish (used for the
  * Pugu write-back; set server-side, never through PATCH).

@@ -837,6 +837,12 @@ fn check_tiktok_video_url(url: &str) -> Result<String, String> {
     if !trimmed.starts_with("https://") {
         return Err("tiktok video URL must be a public https URL".into());
     }
+    // Same 2000-char cap as heroImageUrl: signed/R2 URLs are long, but a
+    // longer value is a paste error, not a URL. No extension check — signed
+    // URLs often carry no extension.
+    if trimmed.len() > 2000 {
+        return Err("tiktok video URL is too long (max 2000 characters)".into());
+    }
     Ok(trimmed)
 }
 
@@ -980,6 +986,9 @@ mod tests {
         assert_eq!(
             check_tiktok_video_url("  https://example.com/v.mp4  ").unwrap(),
             "https://example.com/v.mp4"
+        );
+        assert!(
+            check_tiktok_video_url(&format!("https://example.com/{}", "v".repeat(2000))).is_err()
         );
     }
 

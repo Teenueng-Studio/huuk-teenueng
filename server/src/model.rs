@@ -1333,7 +1333,6 @@ pub struct ContentPatch {
     pub body: Option<String>,
     pub excerpt: Option<String>,
     pub hero_image_url: Option<String>,
-    pub hero_image_url: Option<String>,
     pub pugu_entry_ids: Option<Vec<String>>,
     pub pugu_entry_titles: Option<Vec<String>>,
     pub video_url: Option<String>,

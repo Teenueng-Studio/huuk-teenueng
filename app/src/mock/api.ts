@@ -1583,6 +1583,7 @@ function validateContent(c: Content): void {
   checkLen('body', c.body, 200_000)
   checkLen('excerpt', c.excerpt, 500)
   checkLen('heroImageUrl', c.heroImageUrl, 2000)
+  checkLen('videoUrl', c.videoUrl, 2000)
   checkLen('seoTitle', c.seoTitle, 200)
   checkLen('seoDescription', c.seoDescription, 500)
   if (c.tags.length > 20) throw new Error('tags must have at most 20 items')
@@ -1664,6 +1665,7 @@ export async function createContent(draft: ContentDraft): Promise<Content> {
     heroImageUrl: draft.heroImageUrl ?? '',
     puguEntryIds: [...(draft.puguEntryIds ?? [])],
     puguEntryTitles: [...(draft.puguEntryTitles ?? [])],
+    videoUrl: draft.videoUrl ?? '',
     tags: [...(draft.tags ?? [])],
     seoTitle: draft.seoTitle ?? '',
     seoDescription: draft.seoDescription ?? '',
@@ -1703,6 +1705,7 @@ export async function updateContent(id: string, patch: ContentPatchInput): Promi
     ...('heroImageUrl' in patch ? { heroImageUrl: patch.heroImageUrl! } : {}),
     ...('puguEntryIds' in patch ? { puguEntryIds: [...patch.puguEntryIds!] } : {}),
     ...('puguEntryTitles' in patch ? { puguEntryTitles: [...patch.puguEntryTitles!] } : {}),
+    ...('videoUrl' in patch ? { videoUrl: patch.videoUrl! } : {}),
     ...('tags' in patch ? { tags: [...patch.tags!] } : {}),
     ...('seoTitle' in patch ? { seoTitle: patch.seoTitle! } : {}),
     ...('seoDescription' in patch ? { seoDescription: patch.seoDescription! } : {}),
@@ -1721,6 +1724,7 @@ export async function updateContent(id: string, patch: ContentPatchInput): Promi
     heroImageUrl: candidate.heroImageUrl,
     puguEntryIds: candidate.puguEntryIds,
     puguEntryTitles: candidate.puguEntryTitles,
+    videoUrl: candidate.videoUrl,
     tags: candidate.tags,
     seoTitle: candidate.seoTitle,
     seoDescription: candidate.seoDescription,

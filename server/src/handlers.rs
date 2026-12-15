@@ -5236,6 +5236,7 @@ fn validate_content(content: &Content) -> Result<(), ApiError> {
     validate_len("body", &content.body, 200_000)?;
     validate_len("excerpt", &content.excerpt, 500)?;
     validate_len("heroImageUrl", &content.hero_image_url, 2_000)?;
+    validate_len("videoUrl", &content.video_url, 2_000)?;
     validate_len("seoTitle", &content.seo_title, 200)?;
     validate_len("seoDescription", &content.seo_description, 500)?;
     if content.tags.len() > 20 {
@@ -5897,7 +5898,10 @@ async fn publish_content_social_inner(
     } else {
         body.platform.trim()
     };
-    if !matches!(platform, "facebook" | "instagram" | "threads" | "x" | "tiktok") {
+    if !matches!(
+        platform,
+        "facebook" | "instagram" | "threads" | "x" | "tiktok"
+    ) {
         return Err(ApiError::bad_request(
             "supported publishing platforms: facebook, instagram, threads, x, tiktok",
         ));
