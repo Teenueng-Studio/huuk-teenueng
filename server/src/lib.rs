@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod model;
 pub mod oauth;
 pub mod pugu;
+pub mod pugu_link;
 pub mod realtime;
 pub mod repo;
 pub mod review;
@@ -453,7 +454,14 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
             post(oauth::composio_connect),
         )
         .route("/api/oauth/{platform}/pending", get(oauth::pending_pick))
-        .route("/api/oauth/{platform}/choose", post(oauth::choose_page));
+        .route("/api/oauth/{platform}/choose", post(oauth::choose_page))
+        .route("/api/integrations/pugu/link", post(pugu_link::link_start))
+        .route(
+            "/api/integrations/pugu/callback",
+            get(pugu_link::link_callback),
+        )
+        .route("/api/integrations/pugu/status", get(pugu_link::link_status))
+        .route("/api/integrations/pugu/link", delete(pugu_link::unlink));
     if docs_enabled() {
         router = router
             .route("/api/docs", get(handlers::api_docs))

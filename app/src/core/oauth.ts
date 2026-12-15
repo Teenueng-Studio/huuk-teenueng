@@ -31,6 +31,39 @@ export function safeAuthorizeUrl(raw: string): string | null {
 }
 
 /**
+ * Safe target for the first-party Pugu handoff: https on a Teenueng domain
+ * only. Composio links keep using {@link safeAuthorizeUrl}.
+ */
+export function safeHandoffUrl(raw: string): string | null {
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:') return null
+    const host = url.hostname.toLowerCase()
+    if (host === 'teenueng.com' || host.endsWith('.teenueng.com')) return url.toString()
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Starts the Pugu workspace handoff for the active workspace and redirects
+ * the browser to Pugu's authorize page. Backend failures surface as the
+ * returned string; null means navigating away.
+ */
+export async function beginPuguLink(): Promise<string | null> {
+  try {
+    const res = await api.linkPugu()
+    const target = safeHandoffUrl(res.url)
+    if (!target) return t('slogin.badRedirect')
+    window.location.href = target
+    return null
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e)
+  }
+}
+
+/**
  * Starts the OAuth flow for `platform` and redirects the browser on success.
  * Returns an error message when the provider is not configured or the URL is
  * unsafe; returns null when the browser is navigating away.

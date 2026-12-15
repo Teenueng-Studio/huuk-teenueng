@@ -37,11 +37,13 @@ export const HUB_TABS: Record<string, HubTab[]> = {
     { id: 'brand', label: 'Brand' },
     { id: 'members', label: 'Members' },
     { id: 'connections', label: 'Connections' },
+    { id: 'integrations', label: 'Integrations' },
   ],
   '/settings': [
     { id: 'brand', label: 'Brand' },
     { id: 'members', label: 'Members' },
     { id: 'connections', label: 'Connections' },
+    { id: 'integrations', label: 'Integrations' },
   ],
 }
 
