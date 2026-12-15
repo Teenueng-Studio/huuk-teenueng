@@ -132,6 +132,24 @@ async fn fake_composio() -> String {
                             json!({ "permalink": "https://www.instagram.com/p/media-1/" })
                         }
                         "THREADS_CREATE_AND_SHARE_POST" => json!({ "id": "thread-1" }),
+                        "TWITTER_USER_LOOKUP_ME" => json!({
+                            "id": "x-1",
+                            "username": "testx",
+                            "name": "Test X"
+                        }),
+                        "TWITTER_CREATION_OF_A_POST" => {
+                            if arguments
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .is_none_or(|text| text.trim().is_empty())
+                            {
+                                return Json(json!({
+                                    "successful": false,
+                                    "error": "missing text"
+                                }));
+                            }
+                            json!({ "id": "post-1" })
+                        }
                         _ => json!({}),
                     };
                     Json(json!({ "successful": true, "data": data }))
@@ -291,6 +309,61 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
         .await
         .expect("threads callback response");
     assert_eq!(threads_complete.status(), StatusCode::SEE_OTHER);
+    // X (#17): generic Connect Link for the twitter toolkit, same pattern as
+    // TikTok. The account reference stays per-workspace; publishing is covered
+    // below.
+    let x_connect = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/composio/twitter/connect")
+                .body(axum::body::Body::empty())
+                .expect("x connect request"),
+        )
+        .await
+        .expect("x connect response");
+    assert_eq!(x_connect.status(), StatusCode::OK);
+    let x_cookie = cookie_token(&x_connect);
+
+    let x_complete = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/composio/complete/{x_cookie}"))
+                .header("cookie", format!("cp_platform_oauth_state={x_cookie}"))
+                .body(axum::body::Body::empty())
+                .expect("x complete request"),
+        )
+        .await
+        .expect("x complete response");
+    assert_eq!(x_complete.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        x_complete
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.test/#/profile?oauth=x&status=ok")
+    );
+    {
+        let store = state.read().await;
+        let x = store
+            .workspace("ws-default")
+            .expect("workspace")
+            .connections
+            .iter()
+            .find(|connection| connection.id == "x")
+            .expect("x connection");
+        assert_eq!(x.provider, "composio");
+        assert_eq!(x.handle, "https://x.com/testx");
+        assert_eq!(x.external_id, "x-1");
+        assert!(x.active_composio_account("twitter").is_some());
+        assert!(
+            !store.has_platform_token("ws-default", "x"),
+            "X must not create local provider tokens"
+        );
+    }
+
     let content_id = {
         let store = state.read().await;
         store.content.first().expect("seeded content").id.clone()
@@ -300,6 +373,7 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
         ("facebook", "https://www.facebook.com/page-1/posts/100"),
         ("instagram", "https://www.instagram.com/p/media-1/"),
         ("threads", "https://www.threads.com/post/thread-1"),
+        ("x", "https://x.com/i/status/post-1"),
     ] {
         let response = router
             .clone()
@@ -606,6 +680,32 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
             !store.has_platform_token("ws-default", "threads"),
             "Threads must not create local provider tokens"
         );
+    }
+
+    // X (#17): disconnect clears the Composio account reference.
+    let x_disconnect = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/platforms/x/disconnect")
+                .body(axum::body::Body::empty())
+                .expect("x disconnect request"),
+        )
+        .await
+        .expect("x disconnect response");
+    assert_eq!(x_disconnect.status(), StatusCode::OK);
+    {
+        let store = state.read().await;
+        let x = store
+            .workspace("ws-default")
+            .expect("workspace")
+            .connections
+            .iter()
+            .find(|connection| connection.id == "x")
+            .expect("x connection");
+        assert_eq!(x.status, "disconnected");
+        assert!(x.composio_accounts.is_empty());
     }
 
     let disconnect = router
