@@ -470,6 +470,86 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
     assert!(linkedin.active_composio_account("linkedin").is_some());
     drop(store);
 
+    // TikTok (#15): one-time Auth Config + per-workspace Connect over the same
+    // generic flow Threads (#16) and X (#17) will copy. Kept in this test (not
+    // a second #[tokio::test]) because the fake Composio base URL travels in
+    // process env, which parallel tests would race on.
+    let tiktok_connect = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/composio/tiktok/connect")
+                .body(axum::body::Body::empty())
+                .expect("tiktok connect request"),
+        )
+        .await
+        .expect("tiktok connect response");
+    assert_eq!(tiktok_connect.status(), StatusCode::OK);
+    let tiktok_cookie = cookie_token(&tiktok_connect);
+
+    let tiktok_complete = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/api/composio/complete/{tiktok_cookie}"))
+                .header("cookie", format!("cp_platform_oauth_state={tiktok_cookie}"))
+                .body(axum::body::Body::empty())
+                .expect("tiktok complete request"),
+        )
+        .await
+        .expect("tiktok complete response");
+    assert_eq!(tiktok_complete.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        tiktok_complete
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok()),
+        Some("https://app.test/#/profile?oauth=tiktok&status=ok")
+    );
+    {
+        let store = state.read().await;
+        let tiktok = store
+            .workspace("ws-default")
+            .expect("workspace")
+            .connections
+            .iter()
+            .find(|connection| connection.id == "tiktok")
+            .expect("tiktok connection");
+        // Per-workspace: the account reference lives on this workspace, and no
+        // local provider token is created for the customer.
+        assert_eq!(tiktok.provider, "composio");
+        assert!(tiktok.active_composio_account("tiktok").is_some());
+        assert!(
+            !store.has_platform_token("ws-default", "tiktok"),
+            "TikTok must not create local provider tokens"
+        );
+    }
+    let tiktok_disconnect = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/platforms/tiktok/disconnect")
+                .body(axum::body::Body::empty())
+                .expect("tiktok disconnect request"),
+        )
+        .await
+        .expect("tiktok disconnect response");
+    assert_eq!(tiktok_disconnect.status(), StatusCode::OK);
+    {
+        let store = state.read().await;
+        let tiktok = store
+            .workspace("ws-default")
+            .expect("workspace")
+            .connections
+            .iter()
+            .find(|connection| connection.id == "tiktok")
+            .expect("tiktok connection");
+        assert_eq!(tiktok.status, "disconnected");
+        assert!(tiktok.composio_accounts.is_empty());
+    }
+
     let disconnect = router
         .oneshot(
             Request::builder()
