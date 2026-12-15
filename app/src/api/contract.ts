@@ -26,6 +26,22 @@ export interface ImportResult {
 
 export type OauthMode = 'mock' | 'redirect' | 'disabled'
 
+export interface PuguLinkStatus {
+  linked: boolean
+  puguWorkspaceId: string
+  puguWorkspaceName: string
+  linkedAt: string | null
+  lastSyncAt: string | null
+}
+
+export interface PuguLinkStatus {
+  linked: boolean
+  puguWorkspaceId: string
+  puguWorkspaceName: string
+  linkedAt: string | null
+  lastSyncAt: string | null
+}
+
 export interface OauthStatus {
   platform: PlatformId
   mode: OauthMode
@@ -288,6 +304,10 @@ export interface Api {
   connectPlatform(id: PlatformId, handle?: string): Promise<PlatformConnection>
   disconnectPlatform(id: PlatformId): Promise<PlatformConnection>
   syncPlatform(id: PlatformId): Promise<PlatformConnection>
+  /** Pugu workspace handoff (#44). */
+  getPuguLinkStatus(): Promise<PuguLinkStatus>
+  linkPugu(): Promise<{ url: string }>
+  unlinkPugu(): Promise<{ ok: boolean }>
 
   createAccount(v: { name: string; username?: string; email: string; role: string; password?: string }): Promise<CreatedAccount>
 

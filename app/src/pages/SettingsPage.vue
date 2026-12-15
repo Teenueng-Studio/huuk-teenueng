@@ -5,12 +5,14 @@ import { useHubTab } from '@/core/subnav'
 import BrandPage from '@/pages/BrandPage.vue'
 import MembersPage from '@/pages/MembersPage.vue'
 import ConnectionsPage from '@/pages/ConnectionsPage.vue'
+import IntegrationsPage from '@/pages/IntegrationsPage.vue'
 
 const { active: tab } = useHubTab('/branding')
 
 const activeView = computed(() => {
   if (tab.value === 'members') return MembersPage
   if (tab.value === 'connections') return ConnectionsPage
+  if (tab.value === 'integrations') return IntegrationsPage
   return BrandPage
 })
 </script>

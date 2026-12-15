@@ -14,6 +14,7 @@ import type {
 import { PERMISSIONS, type Permission } from '@/core/domain'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthMode, OauthStatus, OauthStart, OauthPending, AccountInfo,
+  PuguLinkStatus,
   ContentDraft, ContentPatchInput, CreatedAccount,
   PublicReview, ReviewComment, ReviewCommentInput, ReviewCommentResult, ReviewDecision,
   ReviewDecisionInput, ReviewDecisionResult, ReviewLinkCreateOptions, ReviewLinkCreated, ReviewLinkSummary,
@@ -1363,6 +1364,40 @@ export async function disconnectPlatform(id: PlatformId): Promise<PlatformConnec
   return clone(c)
 }
 
+const mockPugu = { linked: false, workspaceId: '', workspaceName: '', linkedAt: null as string | null }
+
+export async function getPuguLinkStatus(): Promise<PuguLinkStatus> {
+  await wait(40)
+  return {
+    linked: mockPugu.linked,
+    puguWorkspaceId: mockPugu.workspaceId,
+    puguWorkspaceName: mockPugu.workspaceName,
+    linkedAt: mockPugu.linkedAt,
+    lastSyncAt: null,
+  }
+}
+
+export async function linkPugu(): Promise<{ url: string }> {
+  await wait(40)
+  requirePerm('platforms.manage')
+  if (mockPugu.linked) throw new Error('this workspace is already linked to Pugu — unlink first to switch')
+  mockPugu.linked = true
+  mockPugu.workspaceId = '7'
+  mockPugu.workspaceName = 'Acme'
+  mockPugu.linkedAt = new Date().toISOString()
+  return { url: 'https://pugu.test/integrations/huuk/authorize?state=mock' }
+}
+
+export async function unlinkPugu(): Promise<{ ok: boolean }> {
+  await wait(40)
+  requirePerm('platforms.manage')
+  mockPugu.linked = false
+  mockPugu.workspaceId = ''
+  mockPugu.workspaceName = ''
+  mockPugu.linkedAt = null
+  return { ok: true }
+}
+
 export async function syncPlatform(id: PlatformId): Promise<PlatformConnection> {
   requirePerm('platforms.manage')
   await wait(600)
@@ -2020,6 +2055,7 @@ const _api: Api = {
   listPlatforms, getLive, getAds, syncAds, setAdsManage, setAdCampaignStatus, setAdCampaignBudget,
   duplicateAdCampaign, createAdBoost,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
+  getPuguLinkStatus, linkPugu, unlinkPugu,
   createAccount,
   listContent, getContent, createContent, updateContent, publishContent, unpublishContent,
   scheduleContent, deleteContent, duplicateContent, listContentRevisions, getContentRevision,

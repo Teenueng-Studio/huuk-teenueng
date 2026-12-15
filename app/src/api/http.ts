@@ -11,6 +11,7 @@ import type {
 import type { BrandImageKind } from '@/core/images'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthStatus, OauthStart, OauthPending, AccountInfo,
+  PuguLinkStatus,
   ContentDraft, ContentPatchInput, CreatedAccount,
   ReviewCommentInput, ReviewDecisionInput, ReviewLinkCreateOptions,
   SocialPublishInput,
@@ -441,6 +442,15 @@ export const disconnectPlatform = (id: PlatformId): Promise<PlatformConnection> 
 export const syncPlatform = (id: PlatformId): Promise<PlatformConnection> =>
   send(`/api/platforms/${id}/sync`, 'POST')
 
+export const getPuguLinkStatus = (): Promise<PuguLinkStatus> =>
+  req('/api/integrations/pugu/status')
+
+export const linkPugu = (): Promise<{ url: string }> =>
+  send('/api/integrations/pugu/link', 'POST', {})
+
+export const unlinkPugu = (): Promise<{ ok: boolean }> =>
+  send('/api/integrations/pugu/link', 'DELETE')
+
 export const createAccount = (v: {
   name: string
   username?: string
@@ -565,6 +575,7 @@ const _api: Api = {
   listPlatforms, getLive, getAds, syncAds, setAdsManage, setAdCampaignStatus, setAdCampaignBudget,
   duplicateAdCampaign, createAdBoost,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
+  getPuguLinkStatus, linkPugu, unlinkPugu,
   listWorkspaces, createWorkspace, renameWorkspace, deleteWorkspace,
   listWorkspaceMembers, addWorkspaceMember, removeWorkspaceMember,
   createAccount,

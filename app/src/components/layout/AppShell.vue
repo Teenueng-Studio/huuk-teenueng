@@ -27,7 +27,7 @@ const router = useRouter()
 // Missing/invalid ?tab= falls back to 'brand', mirroring useHubTab.
 const onBrand = computed(
   () => (route.path === '/branding' || route.path.startsWith('/branding/') || route.path === '/settings' || route.path.startsWith('/settings/'))
-    && !['members', 'connections'].includes((route.query.tab as string) || getRememberedTab('/branding') || ''),
+    && !['members', 'connections', 'integrations'].includes((route.query.tab as string) || getRememberedTab('/branding') || ''),
 )
 const qc = useQueryClient()
 useRealtimeUpdates()
@@ -78,6 +78,20 @@ async function chooseCandidate(externalId: string): Promise<void> {
 watch(
   () => route.query,
   (q) => {
+    // Pugu handoff landing (?tab=integrations&pugu=ok|error) — no `oauth` key,
+    // so this runs before the OAuth early-return below.
+    const puguStatus = typeof q.pugu === 'string' ? q.pugu : ''
+    if (puguStatus) {
+      showNotice(
+        puguStatus === 'ok'
+          ? t('pugu.connected')
+          : `${t('pugu.linkFailed')}${typeof q.reason === 'string' && q.reason ? `: ${q.reason}` : ''}`,
+      )
+      qc.invalidateQueries({ queryKey: [...qk.platforms, 'pugu-link'] })
+      const { pugu: _pugu, status: _pstatus, reason: _preason, ...puguRest } = q
+      void router.replace({ query: puguRest })
+      return
+    }
     const id = typeof q.oauth === 'string' ? q.oauth : ''
     if (!id) return
     const meta = PLATFORM_META[id as PlatformId]

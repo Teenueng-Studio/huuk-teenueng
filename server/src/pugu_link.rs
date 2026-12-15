@@ -55,7 +55,7 @@ fn callback_url(public_url: &str) -> Result<String, ApiError> {
     Ok(format!("{base}/api/integrations/pugu/callback"))
 }
 
-fn frontend_url(frontend: &str, status: &str, reason: &str) -> String {
+fn frontend_redirect_url(frontend: &str, status: &str, reason: &str) -> String {
     let base = frontend.trim().trim_end_matches('/');
     if reason.is_empty() {
         format!("{base}/#/branding?tab=integrations&pugu={status}")
@@ -146,14 +146,18 @@ pub async fn link_callback(
             store.oauth.public_url.clone(),
         )
     };
-    let fail = |reason: &str| frontend_url(&frontend_url, "error", reason);
+    let fail = |reason: &str| frontend_redirect_url(&frontend_url, "error", reason);
     if let Some(err) = q.error.clone() {
         let reason = q.error_description.clone().unwrap_or(err);
         return Ok(Redirect::to(&fail(&reason)).into_response());
     }
     let state = q.state.clone().unwrap_or_default();
-    if state.is_empty() || crate::handlers::cookie_value(&headers, PUGU_STATE_COOKIE) != Some(state.as_str()) {
-        return Ok(Redirect::to(&fail("Pugu link state does not match this browser")).into_response());
+    if state.is_empty()
+        || crate::handlers::cookie_value(&headers, PUGU_STATE_COOKIE) != Some(state.as_str())
+    {
+        return Ok(
+            Redirect::to(&fail("Pugu link state does not match this browser")).into_response(),
+        );
     }
     let (settings, entry) = {
         let mut store = s.write().await;
@@ -176,16 +180,19 @@ pub async fn link_callback(
                 .as_deref()
                 .is_none_or(|email| !email.eq_ignore_ascii_case(&entry.account))
         {
-            return Ok(Redirect::to(&fail("this Pugu link was started by a different account")).into_response());
+            return Ok(
+                Redirect::to(&fail("this Pugu link was started by a different account"))
+                    .into_response(),
+            );
         }
         store.oauth_states.remove(&state);
         (store.pugu.clone(), entry)
     };
     if s.read().await.workspace(&entry.workspace_id).is_none() {
-        return Ok(
-            Redirect::to(&fail("the workspace was deleted — link again from a live workspace"))
-                .into_response(),
-        );
+        return Ok(Redirect::to(&fail(
+            "the workspace was deleted — link again from a live workspace",
+        ))
+        .into_response());
     }
     let code = q.code.clone().unwrap_or_default();
     if code.is_empty() {
@@ -194,10 +201,10 @@ pub async fn link_callback(
     let redirect_uri = match callback_url(&public_url) {
         Ok(url) => url,
         Err(_) => {
-            return Ok(
-                Redirect::to(&fail("PUBLIC_URL must be set for the Pugu workspace handoff"))
-                    .into_response(),
-            );
+            return Ok(Redirect::to(&fail(
+                "PUBLIC_URL must be set for the Pugu workspace handoff",
+            ))
+            .into_response());
         }
     };
     let exchanged = match settings.link_exchange(&code, &redirect_uri).await {
@@ -211,31 +218,31 @@ pub async fn link_callback(
         crate::composio::string_at(&exchanged, &["workspace_id", "pugu_workspace_id"])
             .map(str::to_string)
             .unwrap_or_default();
-    let pugu_workspace_name =
-        crate::composio::string_at(&exchanged, &["workspace_name", "name"])
-            .map(str::to_string)
-            .unwrap_or_default();
+    let pugu_workspace_name = crate::composio::string_at(&exchanged, &["workspace_name", "name"])
+        .map(str::to_string)
+        .unwrap_or_default();
     if credential.is_empty() || pugu_workspace_id.is_empty() {
         return Ok(
-            Redirect::to(&fail("Pugu did not return a workspace credential")).into_response()
+            Redirect::to(&fail("Pugu did not return a workspace credential")).into_response(),
         );
     }
     {
         let mut store = s.write().await;
         let workspace_id = entry.workspace_id.clone();
+        // Same vault as provider tokens, AAD-bound to this workspace's slot.
+        store.set_platform_token(&workspace_id, "pugu", &credential);
         let Some(workspace) = store.workspace_mut(&workspace_id) else {
+            store.clear_platform_token(&workspace_id, "pugu");
             return Ok(Redirect::to(&fail(
                 "the workspace was deleted — link again from a live workspace",
             ))
             .into_response());
         };
-        // Same vault as provider tokens, AAD-bound to this workspace's slot.
-        store.set_platform_token(&workspace_id, "pugu", &credential);
         workspace.pugu_workspace_id = pugu_workspace_id;
         workspace.pugu_workspace_name = pugu_workspace_name;
         workspace.pugu_linked_at = Some(stamp());
     }
-    Ok(Redirect::to(&frontend_url(&frontend_url, "ok", "")).into_response())
+    Ok(Redirect::to(&frontend_redirect_url(&frontend_url, "ok", "")).into_response())
 }
 
 /// `GET /api/integrations/pugu/status` — link state for the active workspace.

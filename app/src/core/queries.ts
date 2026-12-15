@@ -524,6 +524,19 @@ export function useDisconnectPlatform() {
   })
 }
 
+/** Pugu workspace link state for the active workspace. */
+export function usePuguLinkStatus() {
+  return useQuery({ queryKey: [...qk.platforms, 'pugu-link'], queryFn: api.getPuguLinkStatus })
+}
+
+export function useUnlinkPugu() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.unlinkPugu,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...qk.platforms, 'pugu-link'] }),
+  })
+}
+
 export function useSyncPlatform() {
   const qc = useQueryClient()
   return useMutation({
