@@ -168,6 +168,9 @@ fn cookie_token(response: &axum::http::Response<axum::body::Body>) -> String {
 async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_only() {
     let base = fake_composio().await;
     set_env("COMPOSIO_API_KEY", "ak_test_project_key");
+    // Production hardening (#21): MCP requires its own scoped key and never
+    // receives the project key.
+    set_env("COMPOSIO_MCP_API_KEY", "ak_test_scoped_mcp_key");
     set_env("COMPOSIO_BASE_URL", &format!("{base}/"));
     set_env("PUBLIC_URL", "https://app.test");
     set_env("FRONTEND_URL", "https://app.test");
@@ -356,7 +359,7 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
             .get("headers")
             .and_then(|headers| headers.get("x-api-key"))
             .and_then(Value::as_str),
-        Some("ak_test_project_key")
+        Some("ak_test_scoped_mcp_key")
     );
     let toolkits = mcp_body
         .get("toolkits")
