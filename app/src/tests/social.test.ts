@@ -37,3 +37,40 @@ describe('Meta Facebook publishing (mock)', () => {
     })).rejects.toThrow(/hero image/)
   })
 })
+
+describe('X and TikTok publishing (mock)', () => {
+  it('publishes text to X once connected', async () => {
+    await api.connectPlatform('x', '@studio')
+    const result = await api.publishContentSocial('c-welcome', {
+      platform: 'x',
+      message: 'Hello X',
+    })
+    expect(result.platform).toBe('x')
+    expect(result.url).toContain('x.com/i/status/')
+  })
+
+  it('rejects over-long X text', async () => {
+    await expect(api.publishContentSocial('c-welcome', {
+      platform: 'x',
+      message: 'x'.repeat(281),
+    })).rejects.toThrow(/280/)
+  })
+
+  it('publishes to TikTok once connected with a video URL', async () => {
+    await api.connectPlatform('tiktok', '@studio')
+    const created = await api.createContent({ title: 'Clip', videoUrl: 'https://example.com/clip.mp4' })
+    const result = await api.publishContentSocial(created.id, {
+      platform: 'tiktok',
+      message: 'Hello TikTok',
+    })
+    expect(result.platform).toBe('tiktok')
+    expect(result.url).toContain('tiktok.com')
+  })
+
+  it('requires a public video URL for TikTok', async () => {
+    await expect(api.publishContentSocial('c-welcome', {
+      platform: 'tiktok',
+      message: 'Hello TikTok',
+    })).rejects.toThrow(/video URL/)
+  })
+})
