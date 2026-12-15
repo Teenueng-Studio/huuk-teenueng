@@ -365,11 +365,16 @@ pub struct PendingConnect {
 pub const PENDING_TTL_MIN: i64 = 15;
 
 /// Composio runtime settings, built from the environment at boot.
+///
+/// Keys come only from the process environment (populated from the platform
+/// secret store in production). Nothing here reads key files, and [`Debug`]
+/// never prints key material — only whether each key is present.
 #[derive(Clone)]
 pub struct ComposioSettings {
     api_key: Option<String>,
-    /// Dedicated scoped key exported to MCP clients (never the full project key
-    /// when configured). Falls back to `api_key` only when unset.
+    /// Dedicated scoped key exported to MCP clients (Session management +
+    /// Session tool execution only). MCP session creation fails closed when
+    /// this is unset: the project key is never handed to MCP clients.
     mcp_api_key: Option<String>,
     pub base_url: String,
     pub public_url: String,
@@ -449,7 +454,7 @@ impl ComposioSettings {
     fn api_key(&self) -> Result<&str, String> {
         self.api_key
             .as_deref()
-            .ok_or_else(|| "Composio is not configured".to_string())
+            .ok_or_else(|| "Composio is not configured (set COMPOSIO_API_KEY)".to_string())
     }
 
     fn header_for(key: &str) -> &'static str {
@@ -460,13 +465,44 @@ impl ComposioSettings {
         }
     }
 
-    /// Key exported to MCP clients. Prefer the dedicated scoped key; fall back
-    /// to the project/user key so a single-key deployment still works.
-    pub fn mcp_key(&self) -> Result<&str, String> {
-        self.mcp_api_key
+    /// Whether the REST key is a user-level (`uak_`) key. User keys reach
+    /// every project the user can access; production should use a project
+    /// (`ak_`) key scoped to the Huuk project.
+    pub fn uses_user_key(&self) -> bool {
+        self.api_key
             .as_deref()
-            .or(self.api_key.as_deref())
-            .ok_or_else(|| "Composio is not configured".to_string())
+            .is_some_and(|key| key.starts_with("uak_"))
+    }
+
+    /// Whether a dedicated scoped MCP key is configured.
+    pub fn has_mcp_key(&self) -> bool {
+        self.mcp_api_key.is_some()
+    }
+
+    /// Whether the MCP key reuses the REST project/user secret. The two must
+    /// differ so revoking the MCP key never breaks REST and vice versa.
+    pub fn mcp_key_reuses_project_key(&self) -> bool {
+        match (&self.api_key, &self.mcp_api_key) {
+            (Some(rest), Some(mcp)) => rest == mcp,
+            _ => false,
+        }
+    }
+
+    /// Key exported to MCP clients. Fails closed: a dedicated scoped
+    /// `COMPOSIO_MCP_API_KEY` is required, and it must differ from the REST
+    /// project/user key so the full project key never reaches MCP clients.
+    pub fn mcp_key(&self) -> Result<&str, String> {
+        let mcp = self.mcp_api_key.as_deref().ok_or_else(|| {
+            "COMPOSIO_MCP_API_KEY is not configured — MCP sessions are disabled \
+             until a scoped key (Session management + Session tool execution only) is set"
+                .to_string()
+        })?;
+        if Some(mcp) == self.api_key.as_deref() {
+            return Err("COMPOSIO_MCP_API_KEY must differ from COMPOSIO_API_KEY — \
+                use a scoped key so MCP clients never receive the full project key"
+                .to_string());
+        }
+        Ok(mcp)
     }
 
     /// Header name and value an MCP client must send with `mcp.url`.
@@ -915,5 +951,72 @@ mod tests {
     fn unrelated_errors_pass_through_untouched() {
         assert!(missing_auth_config_message("tiktok", "composio 500 /tools: boom").is_none());
         assert!(missing_auth_config_message("tiktok", "").is_none());
+    }
+
+    fn settings_with_keys(rest: Option<&str>, mcp: Option<&str>) -> ComposioSettings {
+        ComposioSettings {
+            api_key: rest.map(str::to_string),
+            mcp_api_key: mcp.map(str::to_string),
+            base_url: DEFAULT_BASE_URL.to_string(),
+            public_url: String::new(),
+            frontend_url: String::new(),
+            http: reqwest::Client::new(),
+        }
+    }
+
+    #[test]
+    fn mcp_key_fails_closed_without_a_scoped_key() {
+        let settings = settings_with_keys(Some("ak_test_project_key"), None);
+        let error = settings.mcp_key().expect_err("MCP must fail closed");
+        assert!(
+            error.contains("COMPOSIO_MCP_API_KEY"),
+            "missing-key error must name the env var, got: {error}"
+        );
+        assert!(!settings.has_mcp_key());
+    }
+
+    #[test]
+    fn mcp_key_rejects_reusing_the_project_key() {
+        let settings = settings_with_keys(Some("ak_test_project_key"), Some("ak_test_project_key"));
+        assert!(settings.mcp_key_reuses_project_key());
+        let error = settings.mcp_key().expect_err("reused key must be rejected");
+        assert!(
+            error.contains("must differ"),
+            "reuse error must explain the split, got: {error}"
+        );
+    }
+
+    #[test]
+    fn mcp_key_returns_only_the_scoped_key() {
+        let settings =
+            settings_with_keys(Some("ak_test_project_key"), Some("ak_test_scoped_mcp_key"));
+        assert!(!settings.mcp_key_reuses_project_key());
+        assert_eq!(settings.mcp_key().unwrap(), "ak_test_scoped_mcp_key");
+        let (name, value) = settings.mcp_header().unwrap();
+        assert_eq!(name, "x-api-key");
+        assert_eq!(value, "ak_test_scoped_mcp_key");
+        // The project key is never the value handed to MCP clients.
+        assert_ne!(value, "ak_test_project_key");
+    }
+
+    #[test]
+    fn rest_key_reports_user_level_keys_for_startup_warnings() {
+        let user = settings_with_keys(Some("uak_test_user_key"), Some("ak_test_scoped_mcp_key"));
+        assert!(user.uses_user_key());
+        let project =
+            settings_with_keys(Some("ak_test_project_key"), Some("ak_test_scoped_mcp_key"));
+        assert!(!project.uses_user_key());
+        let missing = settings_with_keys(None, None);
+        assert!(!missing.uses_user_key());
+        assert!(!missing.configured());
+    }
+
+    #[test]
+    fn debug_never_prints_key_material() {
+        let settings =
+            settings_with_keys(Some("ak_test_project_key"), Some("ak_test_scoped_mcp_key"));
+        let rendered = format!("{settings:?}");
+        assert!(!rendered.contains("ak_test_project_key"));
+        assert!(!rendered.contains("ak_test_scoped_mcp_key"));
     }
 }
