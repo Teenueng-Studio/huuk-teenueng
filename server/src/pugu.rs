@@ -1,0 +1,406 @@
+//! Server-to-server client for the Pugu integration API.
+//!
+//! Pugu is cookie-only and same-origin, so the browser can never call it from
+//! `huuk.teenueng.com`. This module is the ONLY place in Huuk that talks to
+//! Pugu: a thin `reqwest` client with connect/request timeouts, bearer-token
+//! auth from the environment, redacted errors, and retries limited to
+//! idempotent GETs on 429/5xx with jitter.
+//!
+//! The token itself never appears in logs, errors, snapshots or frontend
+//! payloads: [`Debug`] prints presence only, and every error string is
+//! redacted before it leaves this module.
+use std::time::Duration;
+
+use serde_json::Value;
+
+/// Default Pugu base URL; override with `PUGU_API_URL` for staging/tests.
+pub const DEFAULT_BASE_URL: &str = "https://pugu.teenueng.com";
+
+/// How long a pending OAuth `state`/`code` stays valid (single-use CSRF).
+pub const LINK_TTL_MIN: i64 = 10;
+
+/// Runtime settings, built from the environment at boot. Mirrors the optional
+/// [`crate::composio::ComposioSettings`] client: unconfigured means no calls
+/// are made and the UI shows "Pugu not configured".
+#[derive(Clone)]
+pub struct PuguSettings {
+    service_token: Option<String>,
+    pub base_url: String,
+    timeout: Duration,
+    http: reqwest::Client,
+}
+
+impl std::fmt::Debug for PuguSettings {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PuguSettings")
+            .field("configured", &self.service_token.is_some())
+            .field("base_url", &self.base_url)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for PuguSettings {
+    fn default() -> Self {
+        Self::from_env()
+    }
+}
+
+impl PuguSettings {
+    pub fn from_env() -> Self {
+        let env = |key: &str| std::env::var(key).unwrap_or_default();
+        let base_url = {
+            let value = env("PUGU_API_URL").trim().trim_end_matches('/').to_string();
+            if value.is_empty() {
+                DEFAULT_BASE_URL.to_string()
+            } else {
+                value
+            }
+        };
+        let timeout_secs = env("PUGU_TIMEOUT_SECS")
+            .trim()
+            .parse::<u64>()
+            .unwrap_or(15)
+            .clamp(5, 60);
+        let timeout = Duration::from_secs(timeout_secs);
+        let http = reqwest::Client::builder()
+            .timeout(timeout)
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        let token = env("PUGU_SERVICE_TOKEN").trim().to_string();
+        Self {
+            service_token: (!token.is_empty()).then_some(token),
+            base_url,
+            timeout,
+            http,
+        }
+    }
+
+    pub fn configured(&self) -> bool {
+        self.service_token.is_some()
+    }
+
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+
+    fn token(&self) -> Result<&str, String> {
+        self.service_token.as_deref().ok_or_else(|| {
+            "Pugu is not configured (set PUGU_API_URL and PUGU_SERVICE_TOKEN)".to_string()
+        })
+    }
+
+    fn redact(&self, text: &str) -> String {
+        let mut redacted = text.to_string();
+        if let Some(token) = self.service_token.as_deref() {
+            if !token.is_empty() {
+                redacted = redacted.replace(token, "[redacted]");
+            }
+        }
+        redacted
+    }
+
+    /// Sends one request with the service bearer token. Idempotent GETs are
+    /// retried on 429/5xx (up to 3 attempts with jitter); everything else
+    /// fails fast so publishes are never duplicated by a retry.
+    async fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, String> {
+        let token = self.token()?.to_string();
+        let url = format!("{}/{}", self.base_url, path.trim_start_matches('/'));
+        let attempts = if method == reqwest::Method::GET { 3 } else { 1 };
+        let mut last_error = String::new();
+        for attempt in 0..attempts {
+            let mut request = self.http.request(method.clone(), &url).bearer_auth(&token);
+            if let Some(body) = body.clone() {
+                request = request.json(&body);
+            }
+            let response = request
+                .send()
+                .await
+                .map_err(|e| self.redact(&format!("pugu request failed: {}", e.without_url())));
+            let response = match response {
+                Ok(response) => response,
+                Err(error) => {
+                    last_error = error;
+                    if attempt + 1 < attempts {
+                        tokio::time::sleep(backoff(attempt)).await;
+                        continue;
+                    }
+                    return Err(last_error);
+                }
+            };
+            let status = response.status();
+            let text = response
+                .text()
+                .await
+                .map_err(|e| self.redact(&format!("pugu response read failed: {e}")))?;
+            if status.is_success() {
+                let body: Value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+                return Ok(body);
+            }
+            if status.as_u16() == 401 {
+                return Err(
+                    "pugu rejected the service credential (401) — relink the Pugu workspace to mint a fresh one"
+                        .to_string(),
+                );
+            }
+            if (status.as_u16() == 429 || status.is_server_error()) && attempt + 1 < attempts {
+                last_error = self.redact(&format!(
+                    "pugu {} {}: HTTP {}",
+                    status.as_u16(),
+                    path,
+                    text.chars().take(200).collect::<String>()
+                ));
+                tokio::time::sleep(backoff(attempt)).await;
+                continue;
+            }
+            let message: String = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|body| {
+                    body.get("error")
+                        .and_then(|error| {
+                            error
+                                .get("message")
+                                .and_then(Value::as_str)
+                                .or_else(|| error.as_str())
+                        })
+                        .or_else(|| body.get("message").and_then(Value::as_str))
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
+            return Err(self.redact(&format!("pugu {} {}: {}", status.as_u16(), path, message)));
+        }
+        Err(last_error)
+    }
+
+    /// Liveness check for the integration API (no auth needed server-side;
+    /// still requires the client to be configured so unconfigured Huuk never
+    /// phones home).
+    pub async fn health(&self) -> Result<Value, String> {
+        self.request(reqwest::Method::GET, "/api/integrations/huuk/health", None)
+            .await
+    }
+
+    /// Exchanges a one-time link `code` for a workspace-scoped credential.
+    /// Huuk seals the returned secret with `crate::secrets` (see #44) — the
+    /// raw value never leaves this call.
+    pub async fn link_exchange(&self, code: &str, redirect_uri: &str) -> Result<Value, String> {
+        self.request(
+            reqwest::Method::POST,
+            "/api/integrations/huuk/link",
+            Some(serde_json::json!({
+                "code": code,
+                "redirect_uri": redirect_uri,
+            })),
+        )
+        .await
+    }
+
+    /// Reads the Brand Brain read model for a linked Pugu workspace (#45).
+    pub async fn brand_brain(&self, pugu_workspace_id: &str) -> Result<Value, String> {
+        self.request(
+            reqwest::Method::GET,
+            &format!("/api/integrations/huuk/brand-brain?workspace={pugu_workspace_id}"),
+            None,
+        )
+        .await
+    }
+
+    /// Lists content-calendar rows changed since `updated_since` (#46).
+    pub async fn list_calendar_rows(&self, updated_since: Option<&str>) -> Result<Value, String> {
+        let path = match updated_since {
+            Some(since) => format!("/api/integrations/huuk/calendar?updated_since={since}"),
+            None => "/api/integrations/huuk/calendar".to_string(),
+        };
+        self.request(reqwest::Method::GET, &path, None).await
+    }
+
+    /// Idempotent upserts keyed by each row's `huukId` (#46/#47).
+    pub async fn upsert_calendar_rows(&self, rows: Value) -> Result<Value, String> {
+        self.request(
+            reqwest::Method::POST,
+            "/api/integrations/huuk/calendar/upsert",
+            Some(serde_json::json!({ "rows": rows })),
+        )
+        .await
+    }
+}
+
+/// Capped exponential backoff with jitter: 200ms, 400ms, 800ms.
+fn backoff(attempt: u32) -> Duration {
+    let base_ms = 200u64.saturating_mul(1 << attempt.min(4));
+    let jitter = (std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0)
+        % 100) as u64;
+    Duration::from_millis(base_ms + jitter)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::{
+        http::StatusCode,
+        routing::{get, post},
+        Json, Router,
+    };
+
+    fn settings_for(base: &str, token: Option<&str>) -> PuguSettings {
+        settings_with_timeout(base, token, Duration::from_secs(5))
+    }
+
+    fn settings_with_timeout(base: &str, token: Option<&str>, timeout: Duration) -> PuguSettings {
+        PuguSettings {
+            service_token: token.map(str::to_string),
+            base_url: base.trim_end_matches('/').to_string(),
+            timeout,
+            http: reqwest::Client::builder()
+                .timeout(timeout)
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
+        }
+    }
+
+    #[tokio::test]
+    async fn unconfigured_client_fails_fast_without_network_io() {
+        let settings = settings_for("http://127.0.0.1:1", None);
+        assert!(!settings.configured());
+        let error = settings.health().await.expect_err("unconfigured must fail");
+        assert!(
+            error.contains("PUGU_SERVICE_TOKEN"),
+            "missing-key error names the var: {error}"
+        );
+    }
+
+    #[test]
+    fn debug_never_prints_the_token() {
+        let settings = settings_for("https://pugu.test", Some("sekrit-token-value"));
+        let rendered = format!("{settings:?}");
+        assert!(!rendered.contains("sekrit-token-value"));
+    }
+
+    /// Fake Pugu: counts hits, fails the first calendar GET with 429, rejects
+    /// bad bearer tokens with 401.
+    async fn fake_pugu(hits: std::sync::Arc<std::sync::atomic::AtomicU32>) -> String {
+        let app = Router::new()
+            .route(
+                "/api/integrations/huuk/health",
+                get(|| async { Json(json_health()) }),
+            )
+            .route(
+                "/api/integrations/huuk/calendar",
+                get({
+                    let hits = hits.clone();
+                    move |headers: axum::http::HeaderMap| async move {
+                        let n = hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if headers.get("authorization").and_then(|v| v.to_str().ok())
+                            != Some("Bearer test-token")
+                        {
+                            return Err(StatusCode::UNAUTHORIZED);
+                        }
+                        if n == 0 {
+                            return Err(StatusCode::TOO_MANY_REQUESTS);
+                        }
+                        Ok(Json(serde_json::json!({ "rows": [] })))
+                    }
+                }),
+            )
+            .route(
+                "/api/integrations/huuk/calendar/upsert",
+                post(|Json(body): Json<Value>| async move {
+                    let rows = body.get("rows").cloned().unwrap_or(Value::Null);
+                    Json(serde_json::json!({ "ok": true, "rows": rows }))
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://{address}")
+    }
+
+    fn json_health() -> Value {
+        serde_json::json!({ "ok": true })
+    }
+
+    #[tokio::test]
+    async fn configured_client_sends_bearer_and_retries_idempotent_gets() {
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let base = fake_pugu(hits.clone()).await;
+        let settings = settings_for(&base, Some("test-token"));
+        assert!(settings.configured());
+        // First GET hits 429, the retry succeeds.
+        let rows = settings
+            .list_calendar_rows(None)
+            .await
+            .expect("calendar list");
+        assert_eq!(rows.get("rows"), Some(&serde_json::json!([])));
+        assert_eq!(
+            hits.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "exactly one retry"
+        );
+        // POSTs echo; upserts stay idempotent by huukId on Pugu's side.
+        let echoed = settings
+            .upsert_calendar_rows(serde_json::json!([{ "huukId": "post:1" }]))
+            .await
+            .expect("upsert");
+        assert_eq!(echoed.get("ok"), Some(&serde_json::json!(true)));
+    }
+
+    #[tokio::test]
+    async fn slow_pugu_times_out_instead_of_hanging() {
+        let app = Router::new().route(
+            "/api/integrations/huuk/health",
+            get(|| async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Json(json_health())
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let settings = settings_with_timeout(
+            &format!("http://{address}"),
+            Some("test-token"),
+            Duration::from_millis(200),
+        );
+        let error = settings
+            .health()
+            .await
+            .expect_err("slow pugu must time out");
+        assert!(
+            error.contains("pugu request failed"),
+            "timeout surfaces as a request failure, got: {error}"
+        );
+        assert!(!error.contains("test-token"), "token must be redacted");
+    }
+
+    #[tokio::test]
+    async fn expired_credential_maps_to_an_actionable_error() {
+        let hits = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let base = fake_pugu(hits).await;
+        let settings = settings_for(&base, Some("stale-token"));
+        let error = settings
+            .list_calendar_rows(None)
+            .await
+            .expect_err("stale token must fail");
+        assert!(
+            error.contains("relink"),
+            "401 must explain the fix, got: {error}"
+        );
+        assert!(!error.contains("stale-token"), "token must be redacted");
+    }
+}
