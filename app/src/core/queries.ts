@@ -537,6 +537,30 @@ export function useUnlinkPugu() {
   })
 }
 
+/** Brand Brain cache for the active workspace's linked Pugu workspace. */
+export function useBrandBrain() {
+  return useQuery({ queryKey: [...qk.platforms, 'pugu-brain'], queryFn: () => api.getBrandBrain() })
+}
+
+export function useRefreshBrandBrain() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => api.getBrandBrain(true),
+    onSuccess: (brain) => qc.setQueryData([...qk.platforms, 'pugu-brain'], brain),
+  })
+}
+
+export function useApplyBrandBrain() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.applyBrandBrain,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: [...qk.platforms, 'pugu-brain'] })
+      qc.invalidateQueries({ queryKey: qk.brand })
+    },
+  })
+}
+
 export function useSyncPlatform() {
   const qc = useQueryClient()
   return useMutation({

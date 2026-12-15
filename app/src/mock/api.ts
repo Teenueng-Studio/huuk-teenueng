@@ -14,7 +14,7 @@ import type {
 import { PERMISSIONS, type Permission } from '@/core/domain'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthMode, OauthStatus, OauthStart, OauthPending, AccountInfo,
-  PuguLinkStatus,
+  PuguLinkStatus, BrandBrainView,
   ContentDraft, ContentPatchInput, CreatedAccount,
   PublicReview, ReviewComment, ReviewCommentInput, ReviewCommentResult, ReviewDecision,
   ReviewDecisionInput, ReviewDecisionResult, ReviewLinkCreateOptions, ReviewLinkCreated, ReviewLinkSummary,
@@ -1398,6 +1398,62 @@ export async function unlinkPugu(): Promise<{ ok: boolean }> {
   return { ok: true }
 }
 
+const mockBrain: BrandBrainView = {
+  voices: [
+    {
+      id: 'v1', title: 'Warm', tone: 'warm, direct', do: ['show process'],
+      dont: ['hype'], examples: ['slow mornings'],
+    },
+  ],
+  audiences: [
+    {
+      id: 'a1', title: 'Creators', description: 'City creators',
+      painPoints: ['time'], goals: ['reach'], channels: ['tiktok'],
+    },
+  ],
+  products: [
+    {
+      id: 'p1', title: 'Planner', summary: 'Plan fast', audience: 'Creators',
+      price: 'free', differentiators: ['fast'],
+    },
+  ],
+  pillars: [
+    {
+      id: 'm1', title: 'Calm', message: 'Slow mornings', proofPoints: ['story'],
+      audience: 'Creators',
+    },
+  ],
+  updatedAt: new Date().toISOString(),
+  revision: 1,
+  stale: false,
+}
+
+export async function getBrandBrain(): Promise<BrandBrainView> {
+  await wait(40)
+  if (!mockPugu.linked) throw new Error('link a Pugu workspace first (Settings → Integrations)')
+  return clone(mockBrain)
+}
+
+export async function applyBrandBrain(input: {
+  voiceId?: string
+  audienceId?: string
+}): Promise<{ ok: boolean; voice?: string | null; audience?: string | null }> {
+  await wait(40)
+  requirePerm('platforms.manage')
+  requirePerm('platforms.manage')
+  const voice = mockBrain.voices.find((v) => v.id === input.voiceId)
+  const audience = mockBrain.audiences.find((a) => a.id === input.audienceId)
+  if ((input.voiceId && !voice) || (input.audienceId && !audience)) {
+    throw new Error('unknown Brand Brain entry — refresh first')
+  }
+  if (!voice && !audience) throw new Error('name a voice_id and/or audience_id to apply')
+  return {
+    ok: true,
+    voice: voice ? voice.tone || voice.title : null,
+    audience: audience ? audience.description || audience.title : null,
+  }
+}
+
 export async function syncPlatform(id: PlatformId): Promise<PlatformConnection> {
   requirePerm('platforms.manage')
   await wait(600)
@@ -2055,7 +2111,7 @@ const _api: Api = {
   listPlatforms, getLive, getAds, syncAds, setAdsManage, setAdCampaignStatus, setAdCampaignBudget,
   duplicateAdCampaign, createAdBoost,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
-  getPuguLinkStatus, linkPugu, unlinkPugu,
+  getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain,
   createAccount,
   listContent, getContent, createContent, updateContent, publishContent, unpublishContent,
   scheduleContent, deleteContent, duplicateContent, listContentRevisions, getContentRevision,

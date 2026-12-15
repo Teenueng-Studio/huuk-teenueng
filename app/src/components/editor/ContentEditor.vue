@@ -4,7 +4,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import {
-  useBrand, useContentItem, useContentRevisions, useDeleteContent, useDuplicateContent,
+  useBrand, useBrandBrain, useContentItem, useContentRevisions, useDeleteContent, useDuplicateContent,
   usePermission, usePlatforms, usePublishContent, useRestoreContentRevision, useScheduleContent,
   useUnpublishContent, useUpdateContent,
 } from '@/core/queries'
@@ -21,6 +21,8 @@ const props = defineProps<{ id: string }>()
 const router = useRouter()
 const { can, authRequired } = usePermission()
 const { data: brand } = useBrand()
+const { data: brain } = useBrandBrain()
+const brainPillars = computed(() => brain.value?.pillars ?? [])
 const { data: platforms } = usePlatforms()
 
 const canWrite = computed(() => can('content.write'))
@@ -111,7 +113,7 @@ const rootEl = ref<HTMLElement | null>(null)
 const linkOpen = ref(false)
 const linkDraft = ref('https://')
 const revisionsCloseBtn = ref<HTMLButtonElement | null>(null)
-const inspectorTab = ref<'all' | 'general' | 'seo'>('all')
+const inspectorTab = ref<'all' | 'general' | 'seo' | 'context'>('all')
 const tagDraft = ref('')
 const moreOpen = ref(false)
 const heroBroken = ref(false)
@@ -170,6 +172,7 @@ const inspectorTabs = computed(() => [
   { id: 'all' as const, label: t('studio.inspector.all') },
   { id: 'general' as const, label: t('studio.inspector.general') },
   { id: 'seo' as const, label: t('studio.inspector.seo') },
+  { id: 'context' as const, label: t('studio.inspector.context') },
 ])
 const kindOptions = computed(() => [
   { value: 'article', label: t('studio.kind.article') },
@@ -893,6 +896,29 @@ function formatStamp(stamp: string): string {
                 <p><span>{{ formatStamp(content.updatedAt) }} — </span>{{ serpDescription }}</p>
               </div>
             </div>
+          </div>
+        </div>
+        <div v-show="inspectorTab === 'all' || inspectorTab === 'context'" class="studio-context">
+          <div class="studio-seo-intro">
+            <h3>{{ t('studio.inspector.context') }}</h3>
+            <p>{{ t('studio.contextHint') }}</p>
+          </div>
+          <div class="studio-field">
+            <span class="studio-field-label">{{ t('studio.contextVoice') }}</span>
+            <p class="m-0 text-sm">{{ brand?.voice || '—' }}</p>
+          </div>
+          <div class="studio-field">
+            <span class="studio-field-label">{{ t('studio.contextAudience') }}</span>
+            <p class="m-0 text-sm">{{ brand?.audience || '—' }}</p>
+          </div>
+          <div class="studio-field">
+            <span class="studio-field-label">{{ t('studio.contextPillars') }}</span>
+            <div v-if="brainPillars.length" class="studio-tagbox">
+              <span v-for="pillar in brainPillars" :key="pillar.id" class="studio-tag" :title="pillar.message">
+                {{ pillar.title || pillar.message }}
+              </span>
+            </div>
+            <p v-else class="m-0 text-sm muted">{{ t('studio.contextEmpty') }}</p>
           </div>
         </div>
       </div>

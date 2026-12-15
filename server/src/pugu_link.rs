@@ -256,13 +256,17 @@ pub async fn link_status(
     let workspace = store
         .workspace(&ws_id)
         .ok_or_else(|| ApiError::not_found("workspace not found"))?;
+    let last_sync_at = store
+        .pugu_brain
+        .get(&ws_id)
+        .map(|cached| cached.updated_at.clone())
+        .unwrap_or_default();
     Ok(Json(json!({
         "linked": !workspace.pugu_workspace_id.is_empty() && store.has_platform_token(&ws_id, "pugu"),
         "puguWorkspaceId": workspace.pugu_workspace_id,
         "puguWorkspaceName": workspace.pugu_workspace_name,
         "linkedAt": workspace.pugu_linked_at,
-        // Filled in by #45 once Brand Brain sync runs; null until then.
-        "lastSyncAt": serde_json::Value::Null,
+        "lastSyncAt": if last_sync_at.is_empty() { serde_json::Value::Null } else { serde_json::Value::String(last_sync_at) },
     })))
 }
 

@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   usePosts, useUpdatePost, useAddPost, useDeletePost, useSetup, useLockPost, useUnlockPost,
-  usePermission,
+  usePermission, useBrandBrain,
 } from '@/core/queries'
 import { currentName } from '@/core/auth'
 import { t } from '@/core/i18n'
@@ -204,7 +204,20 @@ function toggleLock(): void {
   else lockPost.mutate(selected.value.id)
 }
 
-const pillarOptions = computed(() => setup.value?.pillars ?? [])
+const brain = useBrandBrain()
+const pillarOptions = computed(() => {
+  const options = [...(setup.value?.pillars ?? [])]
+  const seen = new Set(options)
+  // Pugu pillars appear as suggestions alongside local ones.
+  for (const pillar of brain.value?.pillars ?? []) {
+    const title = pillar.title || pillar.message
+    if (title && !seen.has(title)) {
+      seen.add(title)
+      options.push(title)
+    }
+  }
+  return options
+})
 const formatOptions = computed(() => setup.value?.formats ?? [])
 const goalOptions = computed(() => setup.value?.goals ?? [])
 const statusOptions = computed<Status[]>(() => (setup.value?.statuses ?? []) as Status[])

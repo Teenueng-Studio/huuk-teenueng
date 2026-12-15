@@ -1,10 +1,15 @@
 use axum::{
     body::Body,
     http::{Request, StatusCode},
-    routing::post,
+    response::IntoResponse,
+    routing::{get, post},
     Json, Router,
 };
 use serde_json::{json, Value};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU32, Ordering},
+    Arc,
+};
 use tower::ServiceExt;
 
 use content_planner_server::model::User;
@@ -14,20 +19,58 @@ fn set_env(key: &str, value: &str) {
     std::env::set_var(key, value);
 }
 
-async fn fake_pugu() -> String {
-    let app = Router::new().route(
-        "/api/integrations/huuk/link",
-        post(|Json(body): Json<Value>| async move {
-            if body.get("code").and_then(Value::as_str) != Some("one-time-code") {
-                return Json(json!({ "error": { "message": "bad code" } }));
-            }
-            Json(json!({
-                "credential": "cred-1",
-                "workspace_id": "7",
-                "workspace_name": "Acme",
-            }))
-        }),
-    );
+#[derive(Clone)]
+struct FakeState {
+    brain_hits: Arc<AtomicU32>,
+    brain_fail: Arc<AtomicBool>,
+}
+
+fn brain_fixture() -> Value {
+    json!({
+        "voice": [{ "id": "v1", "title": "Warm", "tone": "warm, direct", "do": ["show process"], "dont": ["hype"], "examples": ["hi"] }],
+        "audiences": [{ "id": "a1", "title": "Creators", "description": "City creators", "painPoints": ["time"], "goals": ["reach"], "channels": ["tiktok"] }],
+        "products": [{ "id": "p1", "title": "Planner", "summary": "Plan fast", "audience": "Creators", "price": "free", "differentiators": ["fast"] }],
+        "messaging-pillars": [{ "id": "m1", "title": "Calm", "message": "Slow mornings", "proofPoints": ["story"], "audience": "Creators" }]
+    })
+}
+
+async fn fake_pugu() -> (String, FakeState) {
+    let shared = FakeState {
+        brain_hits: Arc::new(AtomicU32::new(0)),
+        brain_fail: Arc::new(AtomicBool::new(false)),
+    };
+    let state = shared.clone();
+    let app = Router::new()
+        .route(
+            "/api/integrations/huuk/link",
+            post(|Json(body): Json<Value>| async move {
+                if body.get("code").and_then(Value::as_str) != Some("one-time-code") {
+                    return Json(json!({ "error": { "message": "bad code" } }));
+                }
+                Json(json!({
+                    "credential": "cred-1",
+                    "workspace_id": "7",
+                    "workspace_name": "Acme",
+                }))
+            }),
+        )
+        .route(
+            "/api/integrations/huuk/brand-brain",
+            get(move || {
+                let state = state.clone();
+                async move {
+                    state.brain_hits.fetch_add(1, Ordering::SeqCst);
+                    if state.brain_fail.load(Ordering::SeqCst) {
+                        return (
+                            StatusCode::INTERNAL_SERVER_ERROR,
+                            Json(json!({ "error": { "message": "pugu is down" } })),
+                        )
+                            .into_response();
+                    }
+                    (StatusCode::OK, Json(brain_fixture())).into_response()
+                }
+            }),
+        );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("fake pugu listener");
@@ -35,7 +78,7 @@ async fn fake_pugu() -> String {
     tokio::spawn(async move {
         let _ = axum::serve(listener, app).await;
     });
-    format!("http://{address}")
+    (format!("http://{address}"), shared)
 }
 
 async fn body_json(res: axum::response::Response) -> Value {
@@ -80,7 +123,7 @@ async fn pugu_link_handoff_links_and_unlinks_per_workspace() {
 
     // From here the fake Pugu answers; env is process-global so the rest of
     // this test runs sequentially in one task.
-    let base = fake_pugu().await;
+    let (base, fake) = fake_pugu().await;
     set_env("PUGU_API_URL", &base);
     set_env("PUGU_SERVICE_TOKEN", "test-token");
     set_env("PUBLIC_URL", "https://app.test");
@@ -224,6 +267,112 @@ async fn pugu_link_handoff_links_and_unlinks_per_workspace() {
         .expect("replay response");
     assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
 
+    // Brand Brain (#45): first fetch normalizes and caches; the second
+    // read is served from cache without touching Pugu.
+    let brain = body_json(
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/integrations/pugu/brand-brain")
+                    .body(Body::empty())
+                    .expect("brain request"),
+            )
+            .await
+            .expect("brain response"),
+    )
+    .await;
+    assert_eq!(brain.get("stale"), Some(&json!(false)));
+    assert_eq!(brain.get("revision"), Some(&json!(1)));
+    assert_eq!(
+        brain.get("voices").and_then(|v| v.as_array()).map(Vec::len),
+        Some(1)
+    );
+    assert_eq!(
+        brain
+            .get("voices")
+            .and_then(|v| v.as_array())
+            .and_then(|v| v.first())
+            .and_then(|v| v.get("tone"))
+            .and_then(Value::as_str),
+        Some("warm, direct")
+    );
+    assert_eq!(fake.brain_hits.load(Ordering::SeqCst), 1);
+    let cached = body_json(
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/integrations/pugu/brand-brain")
+                    .body(Body::empty())
+                    .expect("cached brain request"),
+            )
+            .await
+            .expect("cached brain response"),
+    )
+    .await;
+    assert_eq!(cached.get("revision"), Some(&json!(1)));
+    assert_eq!(fake.brain_hits.load(Ordering::SeqCst), 1);
+
+    // Explicit opt-in mapping only: voice and audience land on the Brand,
+    // nothing else changes, unknown ids are rejected.
+    let apply = body_json(
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/integrations/pugu/brand-brain/apply")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        json!({ "voiceId": "v1", "audienceId": "a1" }).to_string(),
+                    ))
+                    .expect("apply request"),
+            )
+            .await
+            .expect("apply response"),
+    )
+    .await;
+    assert_eq!(apply.get("ok"), Some(&json!(true)));
+    {
+        let store = state.read().await;
+        let workspace = store.workspace("ws-default").expect("workspace");
+        assert_eq!(workspace.brand.voice, "warm, direct");
+        assert_eq!(workspace.brand.audience, "City creators");
+    }
+    let bad_apply = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/integrations/pugu/brand-brain/apply")
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "voiceId": "nope" }).to_string()))
+                .expect("bad apply request"),
+        )
+        .await
+        .expect("bad apply response");
+    assert_eq!(bad_apply.status(), StatusCode::BAD_REQUEST);
+
+    // Pugu outage with a warm cache: stale copy, non-blocking.
+    fake.brain_fail.store(true, Ordering::SeqCst);
+    let stale = body_json(
+        router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/integrations/pugu/brand-brain?refresh=1")
+                    .body(Body::empty())
+                    .expect("stale brain request"),
+            )
+            .await
+            .expect("stale brain response"),
+    )
+    .await;
+    assert_eq!(stale.get("stale"), Some(&json!(true)));
+    assert_eq!(stale.get("revision"), Some(&json!(1)));
+    fake.brain_fail.store(false, Ordering::SeqCst);
+
     // Unlink clears the credential and the link; already-synced rows stay.
     let unlink = router
         .clone()
@@ -246,6 +395,17 @@ async fn pugu_link_handoff_links_and_unlinks_per_workspace() {
             "unlink stops all Pugu calls"
         );
     }
+    let unlinked_brain = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/integrations/pugu/brand-brain")
+                .body(Body::empty())
+                .expect("unlinked brain request"),
+        )
+        .await
+        .expect("unlinked brain response");
+    assert_eq!(unlinked_brain.status(), StatusCode::BAD_REQUEST);
 
     // ---- membership and ownership gates (same flow, still sequential) ----
     {

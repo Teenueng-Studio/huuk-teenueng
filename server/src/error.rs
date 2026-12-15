@@ -43,6 +43,7 @@ pub enum ApiError {
     Unauthorized(String),
     Forbidden(String),
     Conflict(String),
+    BadGateway(String),
     PayloadTooLarge(String),
     TooManyRequests(String),
     NotImplemented(String),
@@ -64,6 +65,9 @@ impl ApiError {
     }
     pub fn conflict(msg: &str) -> Self {
         Self::Conflict(msg.to_string())
+    }
+    pub fn bad_gateway(msg: &str) -> Self {
+        Self::BadGateway(msg.to_string())
     }
     pub fn payload_too_large(msg: &str) -> Self {
         Self::PayloadTooLarge(msg.to_string())
@@ -87,6 +91,7 @@ impl IntoResponse for ApiError {
             ApiError::Unauthorized(m) => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", m),
             ApiError::Forbidden(m) => (StatusCode::FORBIDDEN, "FORBIDDEN", m),
             ApiError::Conflict(m) => (StatusCode::CONFLICT, "CONFLICT", m),
+            ApiError::BadGateway(m) => (StatusCode::BAD_GATEWAY, "BAD_GATEWAY", m),
             ApiError::PayloadTooLarge(m) => (StatusCode::PAYLOAD_TOO_LARGE, "PAYLOAD_TOO_LARGE", m),
             ApiError::TooManyRequests(m) => (StatusCode::TOO_MANY_REQUESTS, "TOO_MANY_REQUESTS", m),
             ApiError::NotImplemented(m) => (StatusCode::NOT_IMPLEMENTED, "NOT_IMPLEMENTED", m),

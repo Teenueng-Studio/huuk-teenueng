@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod model;
 pub mod oauth;
 pub mod pugu;
+pub mod pugu_brain;
 pub mod pugu_link;
 pub mod realtime;
 pub mod repo;
@@ -461,7 +462,15 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
             get(pugu_link::link_callback),
         )
         .route("/api/integrations/pugu/status", get(pugu_link::link_status))
-        .route("/api/integrations/pugu/link", delete(pugu_link::unlink));
+        .route("/api/integrations/pugu/link", delete(pugu_link::unlink))
+        .route(
+            "/api/integrations/pugu/brand-brain",
+            get(pugu_brain::get_brand_brain),
+        )
+        .route(
+            "/api/integrations/pugu/brand-brain/apply",
+            post(pugu_brain::apply_brand_brain),
+        );
     if docs_enabled() {
         router = router
             .route("/api/docs", get(handlers::api_docs))

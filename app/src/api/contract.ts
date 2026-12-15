@@ -34,12 +34,49 @@ export interface PuguLinkStatus {
   lastSyncAt: string | null
 }
 
-export interface PuguLinkStatus {
-  linked: boolean
-  puguWorkspaceId: string
-  puguWorkspaceName: string
-  linkedAt: string | null
-  lastSyncAt: string | null
+export interface BrainVoice {
+  id: string
+  title: string
+  tone: string
+  do: string[]
+  dont: string[]
+  examples: string[]
+}
+
+export interface BrainAudience {
+  id: string
+  title: string
+  description: string
+  painPoints: string[]
+  goals: string[]
+  channels: string[]
+}
+
+export interface BrainProduct {
+  id: string
+  title: string
+  summary: string
+  audience: string
+  price: string
+  differentiators: string[]
+}
+
+export interface BrainPillar {
+  id: string
+  title: string
+  message: string
+  proofPoints: string[]
+  audience: string
+}
+
+export interface BrandBrainView {
+  voices: BrainVoice[]
+  audiences: BrainAudience[]
+  products: BrainProduct[]
+  pillars: BrainPillar[]
+  updatedAt: string
+  revision: number
+  stale: boolean
 }
 
 export interface OauthStatus {

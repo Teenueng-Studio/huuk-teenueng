@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { safeHandoffUrl } from '@/core/oauth'
-import { getPuguLinkStatus, linkPugu, unlinkPugu } from '@/mock/api'
+import { getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain } from '@/mock/api'
 
 describe('safeHandoffUrl', () => {
   it('allows first-party Teenueng https URLs', () => {
@@ -28,5 +28,28 @@ describe('mock Pugu link', () => {
     await expect(linkPugu()).rejects.toThrow(/already linked/)
     await expect(unlinkPugu()).resolves.toMatchObject({ ok: true })
     expect((await getPuguLinkStatus()).linked).toBe(false)
+  })
+})
+
+describe('mock Brand Brain', () => {
+  it('requires a link before reading', async () => {
+    await expect(getBrandBrain()).rejects.toThrow(/link a Pugu workspace/)
+  })
+
+  it('reads all four sections and applies voice/audience', async () => {
+    await linkPugu()
+    try {
+      const brain = await getBrandBrain()
+      expect(brain.voices.map((v) => v.id)).toEqual(['v1'])
+      expect(brain.audiences.map((a) => a.id)).toEqual(['a1'])
+      expect(brain.products.map((p) => p.id)).toEqual(['p1'])
+      expect(brain.pillars.map((p) => p.id)).toEqual(['m1'])
+      await expect(applyBrandBrain({})).rejects.toThrow(/name a voice_id/)
+      await expect(applyBrandBrain({ voiceId: 'nope' })).rejects.toThrow(/unknown/)
+      const applied = await applyBrandBrain({ voiceId: 'v1', audienceId: 'a1' })
+      expect(applied).toMatchObject({ ok: true, voice: 'warm, direct', audience: 'City creators' })
+    } finally {
+      await unlinkPugu()
+    }
   })
 })

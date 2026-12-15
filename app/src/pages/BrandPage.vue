@@ -24,6 +24,7 @@ import BrandMoodboardStep from '@/components/brand/BrandMoodboardStep.vue'
 import BrandFinishedStep from '@/components/brand/BrandFinishedStep.vue'
 import BrandPdfView from '@/components/brand/BrandPdfView.vue'
 import BrandBgPopover from '@/components/brand/BrandBgPopover.vue'
+import BrandBrainPanel from '@/components/brand/BrandBrainPanel.vue'
 
 const { data: brand, isPending, isError, error: loadError, refetch } = useBrand()
 const saveBrand = useSaveBrand()
@@ -950,6 +951,8 @@ async function removeDont(index: number): Promise<void> {
       </div>
 
       <p v-if="writeError" class="autherr" role="alert">{{ writeError }}</p>
+
+      <BrandBrainPanel />
 
       <!-- 0 · identity -->
       <BrandIdentityStep
