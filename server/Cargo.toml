@@ -31,7 +31,7 @@ axum-extra = { version = "0.10", features = ["cookie"] }
 # Server-sent events: the realtime revision ticker.
 futures-util = "0.3"
 time = "0.3"
-ts-rs = "10"
+ts-rs = "12"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
