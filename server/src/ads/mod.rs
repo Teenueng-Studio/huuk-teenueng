@@ -27,7 +27,10 @@ mod manage;
 mod parse;
 
 pub use fetch::{fetch_ad_accounts, fetch_meta_ads, refresh_workspace_ads, spawn_ads_loop};
-pub use manage::{create_boost, duplicate_campaign, set_campaign_budget, set_campaign_status};
+pub use manage::{
+    create_boost, create_campaign, duplicate_campaign, set_campaign_budget, set_campaign_status,
+    NewCampaign,
+};
 pub use parse::{
     parse_ad, parse_ad_account, parse_adset, parse_campaign, parse_insight, permission_hint,
     summarize_targeting,

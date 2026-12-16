@@ -667,6 +667,16 @@ export function useCreateAdBoost() {
   })
 }
 
+export function useCreateAdCampaign() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.createAdCampaign,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qk.ads })
+    },
+  })
+}
+
 export function useOAuthPending(platform: MaybeRef<PlatformId | ''>, pick: MaybeRef<string>) {
   return useQuery({
     queryKey: computed(() => ['oauth-pick', toValue(platform), toValue(pick)] as const),

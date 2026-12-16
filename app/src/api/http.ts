@@ -11,7 +11,7 @@ import type {
 import type { BrandImageKind } from '@/core/images'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthStatus, OauthStart, OauthPending, AccountInfo,
-  PuguLinkStatus, BrandBrainView, PuguSyncState, ComposioToolkit,
+  PuguLinkStatus, BrandBrainView, PuguSyncState, ComposioToolkit, CreateAdCampaignInput,
   ContentDraft, ContentPatchInput, CreatedAccount,
   ReviewCommentInput, ReviewDecisionInput, ReviewLinkCreateOptions,
   SocialPublishInput,
@@ -401,6 +401,9 @@ export const createAdBoost = (input: {
   storyId: string
 }): Promise<{ campaignId: string }> => send('/api/ads/boost', 'POST', input)
 
+export const createAdCampaign = (input: CreateAdCampaignInput): Promise<{ campaignId: string }> =>
+  send('/api/ads/campaigns', 'POST', input)
+
 export const listWorkspaces = (): Promise<WorkspaceSummary[]> => req('/api/workspaces')
 
 export const createWorkspace = (name: string): Promise<WorkspaceSummary> =>
@@ -594,7 +597,7 @@ const _api: Api = {
   listCampaigns, getCampaign, createCampaign, updateCampaign, deleteCampaign,
   getLinkPage, saveLinkPage, getPublicLinkPage,
   listPlatforms, getLive, getAds, syncAds, setAdsManage, setAdCampaignStatus, setAdCampaignBudget,
-  duplicateAdCampaign, createAdBoost,
+  duplicateAdCampaign, createAdBoost, createAdCampaign,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
   getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain,
   getPuguSyncState, retryPuguSync,

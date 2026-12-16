@@ -5107,6 +5107,65 @@ pub async fn create_ad_boost(
     Ok(Json(serde_json::json!({ "campaignId": campaign_id })))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateCampaignBody {
+    pub name: String,
+    pub objective: String,
+    pub daily_budget: Option<u64>,
+    pub lifetime_budget: Option<u64>,
+    pub countries: Vec<String>,
+    pub link: String,
+    pub message: String,
+    pub image_url: Option<String>,
+    pub account_id: Option<String>,
+}
+
+/// `POST /api/ads/campaigns` — creates a paused campaign + ad set + link-data
+/// ad from Huuk fields. Mirrors the boost flow (validation first, rollback on
+/// halfway failure, audit + mirror refresh).
+pub async fn create_ad_campaign(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    AppJson(body): AppJson<CreateCampaignBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (ws_id, actor, page_id) = {
+        let mut store = s.write().await;
+        let actor = require_perm(&mut store, &headers, "platforms.manage")?;
+        let ws_id = active_workspace_id(&store, &headers)?;
+        ensure_workspace_owner(&store, &headers, &ws_id)?;
+        let page_id = store
+            .workspace(&ws_id)
+            .and_then(|w| w.connections.iter().find(|c| c.id == "meta"))
+            .map(|c| c.external_id.clone())
+            .unwrap_or_default();
+        (ws_id, actor.unwrap_or_else(|| "operator".into()), page_id)
+    };
+    if page_id.is_empty() {
+        return Err(ApiError::bad_request("reconnect Meta and pick a Page"));
+    }
+    let campaign_id = crate::ads::create_campaign(
+        &s,
+        &ws_id,
+        crate::ads::NewCampaign {
+            name: body.name,
+            objective: body.objective,
+            daily_budget: body.daily_budget,
+            lifetime_budget: body.lifetime_budget,
+            countries: body.countries,
+            page_id,
+            link: body.link,
+            message: body.message,
+            image_url: body.image_url,
+        },
+        body.account_id.as_deref(),
+        &actor,
+    )
+    .await
+    .map_err(|error| ApiError::bad_request(&error))?;
+    Ok(Json(serde_json::json!({ "campaignId": campaign_id })))
+}
+
 // ---- CMS: content studio ----
 
 #[derive(Deserialize)]

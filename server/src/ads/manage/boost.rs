@@ -12,7 +12,7 @@ use super::context::{manage_context, push_audit, ManageContext};
 
 /// Best-effort rollback for a boost that failed halfway through: deleting the
 /// campaign cascades to its ad set and ad on Meta's side.
-async fn rollback_campaign(ctx: &ManageContext, base: &str, campaign_id: &str) {
+pub(crate) async fn rollback_campaign(ctx: &ManageContext, base: &str, campaign_id: &str) {
     if campaign_id.is_empty() {
         return;
     }
@@ -29,22 +29,15 @@ async fn rollback_campaign(ctx: &ManageContext, base: &str, campaign_id: &str) {
     }
 }
 
-/// The "boost a planned post" flow: create a paused campaign + ad set + ad
-/// that promotes `story_id` (a Page post id from the live mirror). Nothing
-/// starts spending until the user resumes it in Ads Manager or Huuk.
-#[allow(clippy::too_many_arguments)]
-pub async fn create_boost(
-    state: &AppState,
-    workspace_id: &str,
+/// Pure request validation shared by the handler and the tests: every
+/// rejection below fires before any store lock or Graph call.
+pub fn validate_boost_input(
     name: &str,
     objective: &str,
     daily_budget: u64,
     days: u64,
     countries: &[String],
-    page_id: &str,
     story_id: &str,
-    account_id: Option<&str>,
-    actor: &str,
 ) -> Result<String, String> {
     if name.trim().is_empty() {
         return Err("name is required".into());
@@ -71,6 +64,27 @@ pub async fn create_boost(
             "objective {objective} is not supported by the boost flow yet — use an awareness, traffic or engagement campaign"
         ));
     }
+    Ok(objective)
+}
+
+/// The "boost a planned post" flow: create a paused campaign + ad set + ad
+/// that promotes `story_id` (a Page post id from the live mirror). Nothing
+/// starts spending until the user resumes it in Ads Manager or Huuk.
+#[allow(clippy::too_many_arguments)]
+pub async fn create_boost(
+    state: &AppState,
+    workspace_id: &str,
+    name: &str,
+    objective: &str,
+    daily_budget: u64,
+    days: u64,
+    countries: &[String],
+    page_id: &str,
+    story_id: &str,
+    account_id: Option<&str>,
+    actor: &str,
+) -> Result<String, String> {
+    let objective = validate_boost_input(name, objective, daily_budget, days, countries, story_id)?;
     let ctx = {
         let mut store = state.write().await;
         manage_context(&mut store, workspace_id, account_id)?
@@ -100,13 +114,7 @@ pub async fn create_boost(
     }
 
     // 2) Ad set (page promotion, impressions billing).
-    let (goal, billing) = match objective.as_str() {
-        "OUTCOME_AWARENESS" => ("REACH", "IMPRESSIONS"),
-        "OUTCOME_ENGAGEMENT" => ("POST_ENGAGEMENT", "IMPRESSIONS"),
-        "OUTCOME_LEADS" => ("LEAD_GENERATION", "IMPRESSIONS"),
-        "OUTCOME_SALES" => ("OFFSITE_CONVERSIONS", "IMPRESSIONS"),
-        _ => ("LINK_CLICKS", "IMPRESSIONS"),
-    };
+    let (goal, billing) = adset_goal(objective.as_str());
     let targeting = json!({
         "geo_locations": { "countries": countries },
         "age_min": 18,
@@ -180,6 +188,19 @@ pub async fn create_boost(
     Ok(campaign_id)
 }
 
+/// Optimization goal + billing event for a paused awareness/traffic/
+/// engagement campaign. Shared by boost and full campaign creation so both
+/// flows buy the same way.
+pub(crate) fn adset_goal(objective: &str) -> (&'static str, &'static str) {
+    match objective {
+        "OUTCOME_AWARENESS" => ("REACH", "IMPRESSIONS"),
+        "OUTCOME_ENGAGEMENT" => ("POST_ENGAGEMENT", "IMPRESSIONS"),
+        "OUTCOME_LEADS" => ("LEAD_GENERATION", "IMPRESSIONS"),
+        "OUTCOME_SALES" => ("OFFSITE_CONVERSIONS", "IMPRESSIONS"),
+        _ => ("LINK_CLICKS", "IMPRESSIONS"),
+    }
+}
+
 /// ISO-8601 end time `days` from now (Graph accepts ISO 8601).
 fn boost_end(days: u64) -> String {
     let days = days.clamp(1, 90);
@@ -197,5 +218,31 @@ mod tests {
         assert!(end.ends_with('Z'), "ISO-8601 UTC: {end}");
         // Clamping is visible in the date being in the future, not "now".
         assert!(end > chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    }
+
+    fn countries() -> Vec<String> {
+        vec!["TH".to_string()]
+    }
+
+    #[test]
+    fn boost_rejects_each_bad_field_before_any_io() {
+        let ok = |name: &str,
+                  objective: &str,
+                  budget: u64,
+                  days: u64,
+                  countries: &[String],
+                  story: &str| {
+            validate_boost_input(name, objective, budget, days, countries, story)
+        };
+        assert!(ok("", "OUTCOME_TRAFFIC", 500, 7, &countries(), "p1_2").is_err());
+        assert!(ok("n", "OUTCOME_TRAFFIC", 0, 7, &countries(), "p1_2").is_err());
+        assert!(ok("n", "OUTCOME_TRAFFIC", 500, 0, &countries(), "p1_2").is_err());
+        assert!(ok("n", "OUTCOME_TRAFFIC", 500, 7, &[], "p1_2").is_err());
+        assert!(ok("n", "OUTCOME_TRAFFIC", 500, 7, &countries(), "").is_err());
+        assert!(ok("n", "OUTCOME_LEADS", 500, 7, &countries(), "p1_2").is_err());
+        assert_eq!(
+            ok("n", "outcome_traffic", 500, 7, &countries(), "p1_2").unwrap(),
+            "OUTCOME_TRAFFIC"
+        );
     }
 }

@@ -11,4 +11,6 @@ mod campaign;
 mod context;
 
 pub use boost::create_boost;
-pub use campaign::{duplicate_campaign, set_campaign_budget, set_campaign_status};
+pub use campaign::{
+    create_campaign, duplicate_campaign, set_campaign_budget, set_campaign_status, NewCampaign,
+};
