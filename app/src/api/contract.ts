@@ -89,8 +89,17 @@ export interface PuguRowSync {
   lastError: string | null
 }
 
+export interface PuguAuditEntry {
+  at: string
+  workspaceId: string
+  huukId: string
+  op: string
+  result: string
+}
+
 export interface PuguSyncState {
   rows: PuguRowSync[]
+  audit: PuguAuditEntry[]
 }
 
 export interface OauthStatus {

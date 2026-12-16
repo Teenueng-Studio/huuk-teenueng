@@ -3055,7 +3055,20 @@ pub async fn import_metrics(
         }
         store.metric_workspace.insert(key, ws_id.clone());
     }
-    Ok(Json(json!({ "imported": fresh.len(), "metrics": fresh })))
+    // Batch write-back (#47): one Pugu upsert carrying every affected row, so
+    // an import is a single request instead of one per metric. Infallible —
+    // failures mark rows pending for the background loop, never the import.
+    let huuk_ids: Vec<String> = fresh
+        .iter()
+        .map(|metric| crate::pugu_sync::post_huuk_id(&metric.post_id))
+        .collect::<std::collections::HashSet<_>>()
+        .into_iter()
+        .collect();
+    drop(store);
+    let synced = crate::pugu_sync::flush_metrics(&s, &ws_id, &huuk_ids).await;
+    Ok(Json(
+        json!({ "imported": fresh.len(), "metrics": fresh, "puguSynced": synced }),
+    ))
 }
 
 // ---- finance ----
@@ -5796,12 +5809,57 @@ pub struct SocialPublishBody {
 
 /// `POST /api/content/{id}/social-publish` — publishes the content to the
 /// workspace's connected Facebook Page. The content itself is not modified.
+/// Social publish with Pugu write-back (#47): records the provider permalink
+/// on success or a `Failed` override on error, then marks the row dirty. The
+/// recording is infallible — a Pugu outage never fails publishing.
 pub async fn publish_content_social(
     State(s): State<AppState>,
     headers: HeaderMap,
     Path(id): Path<String>,
     AppJson(body): AppJson<SocialPublishBody>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let content_id = id.clone();
+    let ws_id = {
+        let store = s.read().await;
+        active_workspace_id(&store, &headers).ok()
+    };
+    let out =
+        publish_content_social_inner(State(s.clone()), headers, Path(id), AppJson(body)).await;
+    let Some(ws_id) = ws_id else {
+        return out;
+    };
+    let mut store = s.write().await;
+    match &out {
+        Ok(Json(value)) => {
+            let url = value.get("url").and_then(Value::as_str).map(str::to_string);
+            crate::pugu_sync::note_social_outcome(
+                &mut store,
+                &ws_id,
+                &content_id,
+                url.as_deref(),
+                None,
+            );
+        }
+        Err(error) => {
+            let message = error.message().to_string();
+            crate::pugu_sync::note_social_outcome(
+                &mut store,
+                &ws_id,
+                &content_id,
+                None,
+                Some(&message),
+            );
+        }
+    }
+    out
+}
+
+async fn publish_content_social_inner(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    AppJson(body): AppJson<SocialPublishBody>,
+) -> Result<Json<serde_json::Value>, ApiError> {
     let mut store = s.write().await;
     let account = require_perm(&mut store, &headers, "content.publish")?;
     let ws_id = active_workspace_id(&store, &headers)?;

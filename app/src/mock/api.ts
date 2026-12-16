@@ -1446,6 +1446,7 @@ export async function getPuguSyncState(): Promise<PuguSyncState> {
       updatedAt: row.updatedAt,
       lastError: row.lastError,
     })),
+    audit: [],
   }
 }
 
@@ -1630,6 +1631,7 @@ export async function createContent(draft: ContentDraft): Promise<Content> {
     createdAt: stamp,
     updatedAt: stamp,
     publishedAt: null,
+    publishedUrl: null,
     scheduledFor: null,
     version: 1,
     revisions: [],

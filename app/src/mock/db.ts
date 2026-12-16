@@ -845,6 +845,7 @@ export interface Content {
   createdAt: string
   updatedAt: string
   publishedAt: string | null
+  publishedUrl: string | null
   scheduledFor: string | null
   version: number
   revisions: ContentRevision[]
@@ -905,6 +906,7 @@ export const content: Content[] = [
     createdAt: isoAt(-12),
     updatedAt: isoAt(-1),
     publishedAt: isoAt(-1),
+    publishedUrl: null,
     scheduledFor: null,
     version: 3,
     revisions: [
@@ -932,6 +934,7 @@ export const content: Content[] = [
     createdAt: isoAt(-1),
     updatedAt: isoAt(0, -6),
     publishedAt: null,
+    publishedUrl: null,
     scheduledFor: null,
     version: 1,
     revisions: [],
@@ -952,6 +955,7 @@ export const content: Content[] = [
     createdAt: isoAt(-1),
     updatedAt: isoAt(0, -2),
     publishedAt: null,
+    publishedUrl: null,
     scheduledFor: isoAt(7),
     version: 1,
     revisions: [],
