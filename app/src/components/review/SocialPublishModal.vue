@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Publish the current content to a connected social channel.
-// Facebook and Instagram share the Meta Page connection; Threads has its own
-// OAuth connection. Instagram posts the content's public hero image.
+// Facebook and Instagram share the Meta Page connection; Threads, X and TikTok
+// connect per workspace through Composio. Instagram posts the content's public
+// hero image; TikTok pulls its public video URL.
 import { computed, ref, watch } from 'vue'
 import api from '@/api'
 import { t } from '@/core/i18n'
@@ -9,7 +10,7 @@ import { useLive, usePlatforms } from '@/core/queries'
 import Dialog from '@/components/overlays/Dialog.vue'
 import type { SocialPublishResult } from '@/api/contract'
 
-type Destination = 'facebook' | 'instagram' | 'threads'
+type Destination = 'facebook' | 'instagram' | 'threads' | 'x' | 'tiktok'
 
 const open = defineModel<boolean>({ default: false })
 const props = defineProps<{ contentId: string; title: string; excerpt?: string }>()
@@ -21,15 +22,18 @@ const destinations = computed<Destination[]>(() => {
   const meta = platforms.value?.find(
     (platform) => platform.id === 'meta' && platform.status === 'connected' && platform.hasToken !== false,
   )
-  const threads = platforms.value?.find(
-    (platform) => platform.id === 'threads' && platform.status === 'connected' && platform.hasToken !== false,
-  )
+  const connected = (id: string): boolean =>
+    platforms.value?.some(
+      (platform) => platform.id === id && platform.status === 'connected' && platform.hasToken !== false,
+    ) ?? false
   const list: Destination[] = []
   if (meta) list.push('facebook')
   if (meta && live.value?.accounts?.some((account) => account.platform === 'instagram' && account.username)) {
     list.push('instagram')
   }
-  if (threads) list.push('threads')
+  if (connected('threads')) list.push('threads')
+  if (connected('x')) list.push('x')
+  if (connected('tiktok')) list.push('tiktok')
   return list
 })
 
@@ -40,21 +44,28 @@ const busy = ref(false)
 const error = ref('')
 const result = ref<SocialPublishResult | null>(null)
 
-const destinationName = computed(() => {
-  if (platform.value === 'instagram') return t('social.instagram')
-  if (platform.value === 'threads') return t('social.threads')
+function destinationNameFor(destination: Destination): string {
+  if (destination === 'instagram') return t('social.instagram')
+  if (destination === 'threads') return t('social.threads')
+  if (destination === 'x') return t('social.x')
+  if (destination === 'tiktok') return t('social.tiktok')
   return t('social.facebook')
-})
+}
+
+const destinationName = computed(() => destinationNameFor(platform.value))
 
 const maxLength = computed(() => {
   if (platform.value === 'threads') return 500
-  if (platform.value === 'instagram') return 2200
+  if (platform.value === 'x') return 280
+  if (platform.value === 'instagram' || platform.value === 'tiktok') return 2200
   return 60000
 })
 
 const hint = computed(() => {
   if (platform.value === 'instagram') return t('social.instagramHint')
   if (platform.value === 'threads') return t('social.threadsHint')
+  if (platform.value === 'x') return t('social.xHint')
+  if (platform.value === 'tiktok') return t('social.tiktokHint')
   return t('social.publishHint')
 })
 
@@ -114,7 +125,7 @@ async function publish(): Promise<void> {
         data-testid="social-platform"
       >
         <option v-for="destination in destinations" :key="destination" :value="destination">
-          {{ destination === 'facebook' ? t('social.facebook') : destination === 'instagram' ? t('social.instagram') : t('social.threads') }}
+          {{ destinationNameFor(destination) }}
         </option>
       </select>
       <p v-if="!destinations.length" class="m-0 text-sm text-danger" role="alert">
