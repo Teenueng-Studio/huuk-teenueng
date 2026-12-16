@@ -160,6 +160,7 @@ export interface ContentDraft {
   heroImageUrl?: string
   puguEntryIds?: string[]
   puguEntryTitles?: string[]
+  videoUrl?: string
   tags?: string[]
   seoTitle?: string
   seoDescription?: string
@@ -246,7 +247,7 @@ export interface ReviewDecisionResult {
 }
 
 export interface SocialPublishInput {
-  platform?: 'facebook' | 'instagram' | 'threads'
+  platform?: 'facebook' | 'instagram' | 'threads' | 'x' | 'tiktok'
   message?: string
   link?: string
 }
@@ -270,6 +271,7 @@ export interface ContentPatchInput {
   heroImageUrl?: string
   puguEntryIds?: string[]
   puguEntryTitles?: string[]
+  videoUrl?: string
   tags?: string[]
   seoTitle?: string
   seoDescription?: string

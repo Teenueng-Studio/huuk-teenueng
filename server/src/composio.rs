@@ -162,6 +162,9 @@ pub fn mcp_tools_for(toolkit: &str) -> &'static [&'static str] {
         "tiktok" => &[
             "TIKTOK_LIST_VIDEOS",
             "TIKTOK_GET_USER_STATS",
+            "TIKTOK_QUERY_CREATOR_INFO",
+            "TIKTOK_PUBLISH_VIDEO",
+            "TIKTOK_FETCH_PUBLISH_STATUS",
             "TIKTOK_UPLOAD_VIDEO",
         ],
         // Read + publish only. DMs, follows, lists and app-only

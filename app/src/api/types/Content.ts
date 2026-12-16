@@ -11,7 +11,12 @@ export type Content = { id: string, title: string, slug: string, kind: string, s
  * Pugu Brand Brain entry references attached in the Studio picker
  * (parallel id/title lists; titles render the chips without a lookup).
  */
-puguEntryIds: Array<string>, puguEntryTitles: Array<string>, tags: Array<string>, seoTitle: string, seoDescription: string, author: string, createdAt: string, updatedAt: string, publishedAt: string | null, scheduledFor: string | null, 
+puguEntryIds: Array<string>, puguEntryTitles: Array<string>, 
+/**
+ * Public https video asset for TikTok publishing (`TIKTOK_PUBLISH_VIDEO`
+ * pulls it from this URL). Empty = no video attached.
+ */
+videoUrl: string, tags: Array<string>, seoTitle: string, seoDescription: string, author: string, createdAt: string, updatedAt: string, publishedAt: string | null, scheduledFor: string | null, 
 /**
  * Permalink returned by the provider on social publish (used for the
  * Pugu write-back; set server-side, never through PATCH).

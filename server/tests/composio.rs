@@ -150,6 +150,35 @@ async fn fake_composio() -> String {
                             }
                             json!({ "id": "post-1" })
                         }
+                        "TIKTOK_QUERY_CREATOR_INFO" => json!({
+                            "privacy_level_options": ["PUBLIC_TO_EVERYONE", "SELF_ONLY"]
+                        }),
+                        "TIKTOK_PUBLISH_VIDEO" => {
+                            if arguments
+                                .get("video_url")
+                                .and_then(Value::as_str)
+                                .is_none_or(|url| !url.starts_with("https://"))
+                            {
+                                return Json(json!({
+                                    "successful": false,
+                                    "error": "missing video_url"
+                                }));
+                            }
+                            json!({ "publish_id": "pub-1" })
+                        }
+                        "TIKTOK_FETCH_PUBLISH_STATUS" => {
+                            if arguments.get("publish_id").and_then(Value::as_str) != Some("pub-1")
+                            {
+                                return Json(json!({
+                                    "successful": false,
+                                    "error": "missing publish_id"
+                                }));
+                            }
+                            json!({
+                                "status": "PUBLISH_COMPLETE",
+                                "share_url": "https://www.tiktok.com/@teststudio/video/123"
+                            })
+                        }
                         _ => json!({}),
                     };
                     Json(json!({ "successful": true, "data": data }))
@@ -602,6 +631,58 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
             "TikTok must not create local provider tokens"
         );
     }
+    // TikTok publishing (#22): PULL_FROM_URL + creator-info privacy pick +
+    // polled status, all through the workspace's Composio account.
+    {
+        let mut store = state.write().await;
+        let content = store.content.first_mut().expect("seeded content");
+        content.video_url = "https://example.com/clip.mp4".into();
+    }
+    let tiktok_publish = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/content/{content_id}/social-publish"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    json!({ "platform": "tiktok", "message": "Composio test clip" }).to_string(),
+                ))
+                .expect("tiktok publish request"),
+        )
+        .await
+        .expect("tiktok publish response");
+    assert_eq!(tiktok_publish.status(), StatusCode::OK);
+    let tiktok_body: Value = axum::body::to_bytes(tiktok_publish.into_body(), usize::MAX)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .expect("tiktok publish body");
+    assert_eq!(
+        tiktok_body.get("url").and_then(Value::as_str),
+        Some("https://www.tiktok.com/@teststudio/video/123"),
+        "tiktok share-url permalink"
+    );
+    {
+        let mut store = state.write().await;
+        let content = store.content.first_mut().expect("seeded content");
+        content.video_url.clear();
+    }
+    let tiktok_no_video = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/content/{content_id}/social-publish"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    json!({ "platform": "tiktok", "message": "Composio test clip" }).to_string(),
+                ))
+                .expect("tiktok publish without video request"),
+        )
+        .await
+        .expect("tiktok publish without video response");
+    assert_eq!(tiktok_no_video.status(), StatusCode::BAD_REQUEST);
     let tiktok_disconnect = router
         .clone()
         .oneshot(

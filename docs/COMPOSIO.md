@@ -195,6 +195,10 @@ path, used when `COMPOSIO_API_KEY` is unset.
 - Threads: `THREADS_CREATE_AND_SHARE_POST`
 - X: `TWITTER_CREATION_OF_A_POST` (text only, 280 chars); identity via
   `TWITTER_USER_LOOKUP_ME`
+- TikTok: `TIKTOK_QUERY_CREATOR_INFO` → `TIKTOK_PUBLISH_VIDEO` (PULL_FROM_URL) →
+  poll `TIKTOK_FETCH_PUBLISH_STATUS`. The content needs a public https `video_url`
+  (Studio video field); privacy comes from the creator's options (`SELF_ONLY`
+  until the app passes audit).
 - Meta sync uses Proxy Execute against Graph so the existing parsers keep working.
 - Threads/YouTube/TikTok sync uses the toolkit list tools and merges into the
   workspace live mirror.
