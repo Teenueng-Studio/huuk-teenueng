@@ -79,6 +79,29 @@ composio dev auth-configs create huuk_instagram --toolkit instagram \
   --project-name teenuengstudio_workspace_first_project
 ```
 
+### Threads Auth Config
+
+One-time setup (dashboard access required; no secrets go in the repo):
+
+1. Create a Threads app in the Meta developer dashboard (separate App ID/secret
+   from any Facebook/Instagram app). Request `threads_basic` +
+   `threads_content_publish`.
+2. Add the redirect URI `https://backend.composio.dev/api/v1/auth-apps/add`
+   to that Threads app's allowed redirects.
+3. Create a Threads **Auth Config** in the Huuk Composio project with the app's
+   ID/secret.
+4. Verify per-workspace Connect: connect from a second workspace and confirm
+   the account reference stays on that workspace and revokes cleanly
+   (`POST /api/platforms/threads/disconnect` revokes at Composio and clears
+   only that workspace's reference). No owner or shared Threads account is
+   used for customers; Huuk stores only the account reference, never the token.
+5. Confirm publishing through the existing adapter:
+   `THREADS_CREATE_AND_SHARE_POST` (text + optional link/image, 500-character
+   limit) against the connected account.
+
+Publishing needs no TikTok-style audit; any Threads account with the granted
+scopes can post publicly.
+
 ### TikTok Auth Config
 
 One-time setup (dashboard access required; no secrets go in the repo):
@@ -121,7 +144,7 @@ involved):
   tokens — Composio holds them — so no per-workspace refresh mutex is needed
   in Huuk; concurrent uploads share the workspace's Composio account.
 
-Copy this pattern for Threads (#16) and X (#17): one Auth Config per toolkit,
+Copy this pattern for X (#17): one Auth Config per toolkit,
 same per-workspace Connect callback binding, same disconnect flow.
 
 ## 3. Connect flow
