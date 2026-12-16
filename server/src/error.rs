@@ -57,6 +57,23 @@ impl ApiError {
     pub fn bad_request(msg: &str) -> Self {
         Self::BadRequest(msg.to_string())
     }
+
+    /// Human-readable message without the status envelope (for audit trails
+    /// and write-back error fields).
+    pub fn message(&self) -> &str {
+        match self {
+            Self::NotFound(m) => m,
+            Self::BadRequest(m) => m,
+            Self::Unauthorized(m) => m,
+            Self::Forbidden(m) => m,
+            Self::Conflict(m) => m,
+            Self::BadGateway(m) => m,
+            Self::PayloadTooLarge(m) => m,
+            Self::TooManyRequests(m) => m,
+            Self::NotImplemented(m) => m,
+            Self::Internal(m) => m,
+        }
+    }
     pub fn unauthorized(msg: &str) -> Self {
         Self::Unauthorized(msg.to_string())
     }

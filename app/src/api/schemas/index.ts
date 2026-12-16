@@ -287,6 +287,7 @@ export const ContentSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   publishedAt: z.string().nullable(),
+  publishedUrl: z.string().nullable(),
   scheduledFor: z.string().nullable(),
   version: z.number(),
   revisions: z.array(ContentRevisionSchema),

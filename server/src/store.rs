@@ -237,6 +237,11 @@ pub struct Store {
     pub pugu_rows: HashMap<String, crate::pugu_sync::PuguRowSync>,
     /// Last successful Pugu pull per workspace, RFC3339 (used as `updated_since`).
     pub pugu_last_poll: HashMap<String, String>,
+    /// Pending write-back overrides (e.g. failed social publishes), keyed
+    /// `{workspace_id}:{huukId}`. Applied on the next push, then cleared.
+    pub pugu_pending: HashMap<String, crate::pugu_sync::PendingWrite>,
+    /// Bounded audit trail of Pugu write attempts, newest last.
+    pub pugu_audit: std::collections::VecDeque<crate::pugu_sync::PuguAudit>,
     /// Pending Composio Connect Link attempts (memory-only, never persisted).
     pub composio_pending: HashMap<String, crate::composio::PendingConnect>,
     /// Active Composio session MCP endpoints (memory-only; a restart leaves
@@ -1114,6 +1119,7 @@ byproduct of a calm routine, not the other way around.\n\nRead more on the [plan
         created_at: at(-12, 0),
         updated_at: at(-1, 0),
         published_at: Some(at(-1, 0)),
+        published_url: None,
         scheduled_for: None,
         version: 3,
         revisions: vec![ContentRevision {
@@ -1151,6 +1157,7 @@ byproduct of a calm routine, not the other way around.\n\nRead more on the [plan
         created_at: at(-1, 0),
         updated_at: at(0, -6),
         published_at: None,
+        published_url: None,
         scheduled_for: None,
         version: 1,
         revisions: vec![],
@@ -1173,6 +1180,7 @@ byproduct of a calm routine, not the other way around.\n\nRead more on the [plan
         created_at: at(-1, 0),
         updated_at: at(0, -2),
         published_at: None,
+        published_url: None,
         scheduled_for: Some(at(7, 0)),
         version: 1,
         revisions: vec![],
@@ -3529,6 +3537,8 @@ impl Store {
             pugu_brain: HashMap::new(),
             pugu_rows: HashMap::new(),
             pugu_last_poll: HashMap::new(),
+            pugu_pending: HashMap::new(),
+            pugu_audit: std::collections::VecDeque::new(),
             mcp_sessions: HashMap::new(),
             oauth_states: HashMap::new(),
             oauth_picks: HashMap::new(),

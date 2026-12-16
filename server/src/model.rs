@@ -1074,6 +1074,10 @@ pub struct Content {
     pub published_at: Option<String>,
     #[serde(default)]
     pub scheduled_for: Option<String>,
+    /// Permalink returned by the provider on social publish (used for the
+    /// Pugu write-back; set server-side, never through PATCH).
+    #[serde(default)]
+    pub published_url: Option<String>,
     #[serde(default)]
     pub version: u32,
     #[serde(default)]

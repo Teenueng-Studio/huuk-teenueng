@@ -147,6 +147,7 @@ fn build_row(store: &crate::store::Store, workspace_id: &str, huuk_id: &str) -> 
             "archived" => ("Archived".to_string(), None),
             _ => ("Draft".to_string(), None),
         };
+        let (reach, impressions, engagement) = post_metrics(store, workspace_id, &post.id);
         return Some(json!({
             "huukId": huuk_id,
             "title": post.topic,
@@ -164,6 +165,10 @@ fn build_row(store: &crate::store::Store, workspace_id: &str, huuk_id: &str) -> 
             "scheduledFor": scheduled_for,
             "publishedAt": serde_json::Value::Null,
             "publishedUrl": serde_json::Value::Null,
+            "reach": reach,
+            "impressions": impressions,
+            "engagement": engagement,
+            "lastSyncedAt": now_iso(),
             "huukWorkspaceId": workspace_id,
             "contentId": post.id,
             "huukUrl": format!("https://huuk.teenueng.com/#/plan?post={}", post.id),
@@ -197,7 +202,7 @@ fn build_row(store: &crate::store::Store, workspace_id: &str, huuk_id: &str) -> 
             "platforms": [],
             "scheduledFor": content.scheduled_for,
             "publishedAt": content.published_at,
-            "publishedUrl": serde_json::Value::Null,
+            "publishedUrl": content.published_url,
             "huukWorkspaceId": workspace_id,
             "contentId": content.id,
             "huukUrl": format!("https://huuk.teenueng.com/#/studio/{}", content.id),
@@ -206,8 +211,33 @@ fn build_row(store: &crate::store::Store, workspace_id: &str, huuk_id: &str) -> 
     None
 }
 
+/// Aggregate imported metrics for one post: reach is the best single
+/// placement, impressions/engagement are summed. `lastSyncedAt` is excluded —
+/// it changes on every write and would make every row permanently dirty.
+fn post_metrics(store: &crate::store::Store, workspace_id: &str, post_id: &str) -> (u64, u64, u64) {
+    let mut reach = 0u64;
+    let mut impressions = 0u64;
+    let mut engagement = 0u64;
+    for metric in &store.metrics {
+        if metric.post_id != post_id {
+            continue;
+        }
+        if crate::store::Store::scoped_workspace(
+            &store.metric_workspace,
+            &format!("{post_id}:{}", metric.platform),
+        ) != workspace_id
+        {
+            continue;
+        }
+        reach = reach.max(metric.views);
+        impressions = impressions.saturating_add(metric.views);
+        engagement = engagement.saturating_add(metric.likes);
+    }
+    (reach, impressions, engagement)
+}
+
 /// Shared + Huuk-authoritative slice of a row: the part the conflict rule
-/// hashes on both sides (Pugu-authoritative fields excluded).
+/// hashes on both sides (Pugu-authoritative fields and `lastSyncedAt` excluded).
 fn comparable_part(row: &Value) -> Value {
     json!({
         "title": row.get("title"),
@@ -222,6 +252,11 @@ fn comparable_part(row: &Value) -> Value {
         "status": row.get("status"),
         "caption": row.get("caption"),
         "hashtags": row.get("hashtags"),
+        "publishedUrl": row.get("publishedUrl"),
+        "reach": row.get("reach"),
+        "impressions": row.get("impressions"),
+        "engagement": row.get("engagement"),
+        "error": row.get("error"),
     })
 }
 
@@ -240,7 +275,7 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
         let credential = store
             .platform_token(workspace_id, "pugu")
             .ok_or_else(|| "Pugu link is missing its credential".to_string())?;
-        let row = match build_row(&store, workspace_id, huuk_id) {
+        let mut row = match build_row(&store, workspace_id, huuk_id) {
             Some(row) => row,
             None => {
                 // Item deleted or locked since it was marked: archive the Pugu
@@ -249,6 +284,16 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
                 return Ok(());
             }
         };
+        // A pending write-back outcome (e.g. a failed social publish) rides
+        // on this push as a Failed status + error, then clears.
+        if let Some(pending) = store.pugu_pending.get(&row_key(workspace_id, huuk_id)) {
+            row["status"] = Value::String(pending.status.clone());
+            row["error"] = pending
+                .error
+                .clone()
+                .map(Value::String)
+                .unwrap_or(Value::String(String::new()));
+        }
         (store.pugu.clone(), credential, row)
     };
     match settings
@@ -258,8 +303,9 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
         Ok(_) => {
             let mut store = state.write().await;
             let key = row_key(workspace_id, huuk_id);
+            store.pugu_pending.remove(&key);
             store.pugu_rows.insert(
-                key,
+                key.clone(),
                 PuguRowSync {
                     huuk_id: huuk_id.to_string(),
                     status: RowSyncStatus::Synced,
@@ -268,12 +314,22 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
                     last_error: None,
                 },
             );
+            audit_push(
+                &mut store,
+                PuguAudit {
+                    at: now_iso(),
+                    workspace_id: workspace_id.to_string(),
+                    huuk_id: huuk_id.to_string(),
+                    op: "upsert".to_string(),
+                    result: "ok".to_string(),
+                },
+            );
             Ok(())
         }
         Err(error) => {
             let mut store = state.write().await;
             let key = row_key(workspace_id, huuk_id);
-            let entry = store.pugu_rows.entry(key).or_insert(PuguRowSync {
+            let entry = store.pugu_rows.entry(key.clone()).or_insert(PuguRowSync {
                 huuk_id: huuk_id.to_string(),
                 status: RowSyncStatus::Pending,
                 hash: String::new(),
@@ -283,7 +339,154 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
             entry.status = RowSyncStatus::Pending;
             entry.last_error = Some(error.clone());
             entry.updated_at = now_iso();
+            audit_push(
+                &mut store,
+                PuguAudit {
+                    at: now_iso(),
+                    workspace_id: workspace_id.to_string(),
+                    huuk_id: huuk_id.to_string(),
+                    op: "upsert".to_string(),
+                    result: format!("error: {error}"),
+                },
+            );
             Err(error)
+        }
+    }
+}
+
+/// Records a social-publish outcome for the write-back path (#47). Success
+/// stores the provider permalink on the content and clears any failure;
+/// failure stores a `Failed` override with the Huuk error so the next push
+/// surfaces it in Pugu. Infallible: a Pugu outage must never fail publishing.
+pub fn note_social_outcome(
+    store: &mut crate::store::Store,
+    workspace_id: &str,
+    content_id: &str,
+    url: Option<&str>,
+    error: Option<&str>,
+) {
+    let huuk_id = content_huuk_id(content_id);
+    let key = row_key(workspace_id, &huuk_id);
+    match (url, error) {
+        (Some(link), _) => {
+            if let Some(content) = store.content.iter_mut().find(|content| {
+                content.id == content_id
+                    && crate::store::Store::scoped_workspace(&store.content_workspace, &content.id)
+                        == workspace_id
+            }) {
+                content.published_url = Some(link.to_string());
+            }
+            store.pugu_pending.remove(&key);
+        }
+        (None, Some(message)) => {
+            store.pugu_pending.insert(
+                key,
+                PendingWrite {
+                    status: "Failed".to_string(),
+                    error: Some(message.to_string()),
+                    updated_at: now_iso(),
+                },
+            );
+        }
+        (None, None) => {}
+    }
+    if store
+        .workspace(workspace_id)
+        .is_some_and(|workspace| !workspace.pugu_workspace_id.is_empty())
+    {
+        mark_dirty(store, workspace_id, &huuk_id);
+    }
+}
+
+/// Batch metrics write-back (#47): one upsert call carrying every affected
+/// row. Rows whose hash is unchanged are skipped; overrides apply; failures
+/// mark rows dirty for the background loop instead of failing the import.
+pub async fn flush_metrics(state: &AppState, workspace_id: &str, huuk_ids: &[String]) -> usize {
+    let (settings, credential, rows) = {
+        let mut store = state.write().await;
+        let Some(credential) = store.platform_token(workspace_id, "pugu") else {
+            return 0;
+        };
+        let mut rows = Vec::new();
+        for huuk_id in huuk_ids {
+            let Some(mut row) = build_row(&store, workspace_id, huuk_id) else {
+                continue;
+            };
+            if let Some(pending) = store.pugu_pending.get(&row_key(workspace_id, huuk_id)) {
+                row["status"] = Value::String(pending.status.clone());
+                row["error"] = pending
+                    .error
+                    .clone()
+                    .map(Value::String)
+                    .unwrap_or(Value::String(String::new()));
+            }
+            let hash = hash_value(&comparable_part(&row));
+            let unchanged = store
+                .pugu_rows
+                .get(&row_key(workspace_id, huuk_id))
+                .is_some_and(|entry| entry.hash == hash);
+            if !unchanged {
+                rows.push((huuk_id.clone(), hash, row));
+            }
+        }
+        if rows.is_empty() {
+            return 0;
+        }
+        let payload: Vec<Value> = rows.iter().map(|(_, _, row)| row.clone()).collect();
+        (store.pugu.clone(), credential, payload)
+    };
+    let count = rows.len();
+    match settings
+        .upsert_calendar_rows_as(json!(rows), &credential)
+        .await
+    {
+        Ok(_) => {
+            let mut store = state.write().await;
+            for row in rows {
+                if let Some(huuk_id) = row.get("huukId").and_then(Value::as_str) {
+                    let key = row_key(workspace_id, huuk_id);
+                    store.pugu_pending.remove(&key);
+                    store.pugu_rows.insert(
+                        key,
+                        PuguRowSync {
+                            huuk_id: huuk_id.to_string(),
+                            status: RowSyncStatus::Synced,
+                            hash: hash_value(&comparable_part(&row)),
+                            updated_at: now_iso(),
+                            last_error: None,
+                        },
+                    );
+                    audit_push(
+                        &mut store,
+                        PuguAudit {
+                            at: now_iso(),
+                            workspace_id: workspace_id.to_string(),
+                            huuk_id: huuk_id.to_string(),
+                            op: "metrics".to_string(),
+                            result: "ok".to_string(),
+                        },
+                    );
+                }
+            }
+            count
+        }
+        Err(error) => {
+            let mut store = state.write().await;
+            for huuk_id in huuk_ids {
+                mark_dirty(&mut store, workspace_id, huuk_id);
+                audit_push(
+                    &mut store,
+                    PuguAudit {
+                        at: now_iso(),
+                        workspace_id: workspace_id.to_string(),
+                        huuk_id: huuk_id.clone(),
+                        op: "metrics".to_string(),
+                        result: format!("error: {error}"),
+                    },
+                );
+            }
+            tracing::warn!(%error, "pugu metrics write-back failed; rows marked pending");
+            0
         }
     }
 }
@@ -569,7 +772,14 @@ pub async fn sync_state(
     let store = s.read().await;
     let ws_id = crate::handlers::active_workspace_id(&store, &headers)?;
     let rows = sync_state_for(&store, &ws_id);
-    Ok(axum::Json(serde_json::json!({ "rows": rows })))
+    let audit: Vec<&PuguAudit> = store
+        .pugu_audit
+        .iter()
+        .rev()
+        .filter(|entry| entry.workspace_id == ws_id)
+        .take(20)
+        .collect();
+    Ok(axum::Json(json!({ "rows": rows, "audit": audit })))
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -599,6 +809,38 @@ pub async fn retry_sync(
         .await
         .map_err(|error| ApiError::bad_request(&error))?;
     Ok(axum::Json(json!({ "ok": true })))
+}
+
+/// A write-back outcome waiting to ride on the next push (e.g. a failed
+/// social publish). Stored separately from the row so a restart or a content
+/// edit cannot silently drop the failure state; cleared after a push.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingWrite {
+    pub status: String,
+    pub error: Option<String>,
+    pub updated_at: String,
+}
+
+/// One audited Pugu write (workspace, content, row, result). Bounded ring —
+/// newest last, oldest dropped past the cap.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PuguAudit {
+    pub at: String,
+    pub workspace_id: String,
+    pub huuk_id: String,
+    pub op: String,
+    pub result: String,
+}
+
+pub const PUGU_AUDIT_CAP: usize = 200;
+
+pub fn audit_push(store: &mut crate::store::Store, entry: PuguAudit) {
+    store.pugu_audit.push_back(entry);
+    while store.pugu_audit.len() > PUGU_AUDIT_CAP {
+        store.pugu_audit.pop_front();
+    }
 }
 
 /// Sync-state rows for the active workspace (UI badge + retry list).
@@ -934,6 +1176,7 @@ mod tests {
                 created_at: String::new(),
                 updated_at: String::new(),
                 published_at: None,
+                published_url: None,
                 scheduled_for: None,
                 version: 1,
                 revisions: vec![],
@@ -986,5 +1229,241 @@ mod tests {
             .expect("row state");
         assert_eq!(entry.status, RowSyncStatus::Synced);
         assert!(entry.last_error.is_none());
+    }
+
+    #[tokio::test]
+    async fn failed_social_publish_marks_row_failed_without_network() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        // A known-bad publish (no provider call is made here — the failure
+        // was already observed by the publish path).
+        {
+            let mut store = state.write().await;
+            note_social_outcome(
+                &mut store,
+                &ws,
+                "c-1",
+                None,
+                Some("composio 400: missing auth config"),
+            );
+            assert!(
+                fake.upserts.lock().unwrap().is_empty(),
+                "write-back never blocks publishing"
+            );
+        }
+        // The next push carries the failure state instead of silently dropping it.
+        push_row(&state, &ws, "content:c-1")
+            .await
+            .expect("push failed row");
+        // No such content exists, so the row is dropped without a push.
+        let upserts = fake.upserts.lock().unwrap().clone();
+        assert!(!upserts.contains_key("content:c-1"));
+        drop(upserts);
+        // With content present, the Failed status rides along.
+        {
+            let mut store = state.write().await;
+            store.content.push(crate::model::Content {
+                id: "c-1".into(),
+                title: "Clip".into(),
+                slug: "clip".into(),
+                kind: "article".into(),
+                status: "published".into(),
+                body: String::new(),
+                excerpt: "Excerpt".into(),
+                hero_image_url: String::new(),
+                tags: vec![],
+                seo_title: String::new(),
+                seo_description: String::new(),
+                author: "op".into(),
+                created_at: String::new(),
+                updated_at: String::new(),
+                published_at: None,
+                published_url: None,
+                scheduled_for: None,
+                version: 1,
+                revisions: vec![],
+            });
+            store.content_workspace.insert("c-1".into(), ws.clone());
+            note_social_outcome(
+                &mut store,
+                &ws,
+                "c-1",
+                None,
+                Some("composio 400: missing auth config"),
+            );
+        }
+        push_row(&state, &ws, "content:c-1")
+            .await
+            .expect("push failed row");
+        let upserts = fake.upserts.lock().unwrap().clone();
+        let row = upserts.get("content:c-1").expect("failed row pushed");
+        assert_eq!(row.get("status").and_then(Value::as_str), Some("Failed"));
+        assert!(row
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .contains("auth config"));
+        let store = state.read().await;
+        let entry = store
+            .pugu_rows
+            .get(&row_key(&ws, "content:c-1"))
+            .expect("row state");
+        assert_eq!(entry.status, RowSyncStatus::Synced);
+        assert!(store
+            .pugu_audit
+            .iter()
+            .any(|a| a.huuk_id == "content:c-1" && a.result == "ok"));
+    }
+
+    #[tokio::test]
+    async fn successful_publish_records_permalink_and_clears_failure() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            store.content.push(crate::model::Content {
+                id: "c-2".into(),
+                title: "Clip 2".into(),
+                slug: "clip-2".into(),
+                kind: "article".into(),
+                status: "published".into(),
+                body: String::new(),
+                excerpt: String::new(),
+                hero_image_url: String::new(),
+                tags: vec![],
+                seo_title: String::new(),
+                seo_description: String::new(),
+                author: "op".into(),
+                created_at: String::new(),
+                updated_at: String::new(),
+                published_at: None,
+                published_url: None,
+                scheduled_for: None,
+                version: 1,
+                revisions: vec![],
+            });
+            store.content_workspace.insert("c-2".into(), ws.clone());
+            // An earlier failure is outstanding...
+            note_social_outcome(&mut store, &ws, "c-2", None, Some("boom"));
+            assert!(store
+                .pugu_pending
+                .contains_key(&row_key(&ws, "content:c-2")));
+            // ...then the publish succeeds.
+            note_social_outcome(
+                &mut store,
+                &ws,
+                "c-2",
+                Some("https://tiktok.com/@s/v/9"),
+                None,
+            );
+        }
+        let store = state.read().await;
+        let content = store
+            .content
+            .iter()
+            .find(|c| c.id == "c-2")
+            .expect("content");
+        assert_eq!(
+            content.published_url.as_deref(),
+            Some("https://tiktok.com/@s/v/9")
+        );
+        assert!(!store
+            .pugu_pending
+            .contains_key(&row_key(&ws, "content:c-2")));
+        drop(store);
+        push_row(&state, &ws, "content:c-2").await.expect("push");
+        let upserts = fake.upserts.lock().unwrap().clone();
+        let row = upserts.get("content:c-2").expect("row");
+        assert_eq!(
+            row.get("publishedUrl").and_then(Value::as_str),
+            Some("https://tiktok.com/@s/v/9")
+        );
+        assert_ne!(row.get("status").and_then(Value::as_str), Some("Failed"));
+    }
+
+    #[tokio::test]
+    async fn metrics_flush_batches_one_upsert_per_sync_run() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-m1");
+            seed_post(&mut store, &ws, "p-m2");
+            for (id, views, likes) in [("p-m1", 1000u64, 50u64), ("p-m2", 2000u64, 120u64)] {
+                store.metrics.push(crate::model::Metric {
+                    post_id: id.into(),
+                    platform: "tiktok".into(),
+                    likes,
+                    views,
+                });
+                store
+                    .metric_workspace
+                    .insert(crate::store::Store::metric_key(id, "tiktok"), ws.clone());
+            }
+        }
+        let synced = flush_metrics(
+            &state,
+            &ws,
+            &["post:p-m1".to_string(), "post:p-m2".to_string()],
+        )
+        .await;
+        assert_eq!(synced, 2);
+        assert_eq!(
+            fake.upsert_calls.load(Ordering::SeqCst),
+            1,
+            "one batched upsert"
+        );
+        let upserts = fake.upserts.lock().unwrap().clone();
+        let m1 = upserts.get("post:p-m1").expect("row");
+        assert_eq!(m1.get("impressions").and_then(Value::as_u64), Some(1000));
+        assert_eq!(m1.get("reach").and_then(Value::as_u64), Some(1000));
+        assert_eq!(m1.get("engagement").and_then(Value::as_u64), Some(50));
+        assert!(m1.get("lastSyncedAt").and_then(Value::as_str).is_some());
+        // A repeat flush with nothing changed sends nothing.
+        let synced = flush_metrics(
+            &state,
+            &ws,
+            &["post:p-m1".to_string(), "post:p-m2".to_string()],
+        )
+        .await;
+        assert_eq!(synced, 0, "unchanged rows are not re-pushed");
+        assert_eq!(fake.upsert_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn metrics_flush_marks_pending_on_pugu_outage() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-m9");
+            store.metrics.push(crate::model::Metric {
+                post_id: "p-m9".into(),
+                platform: "tiktok".into(),
+                likes: 10,
+                views: 200,
+            });
+            store.metric_workspace.insert(
+                crate::store::Store::metric_key("p-m9", "tiktok"),
+                ws.clone(),
+            );
+        }
+        fake.fail_next.store(true, Ordering::SeqCst);
+        let synced = flush_metrics(&state, &ws, &["post:p-m9".to_string()]).await;
+        assert_eq!(synced, 0);
+        let store = state.read().await;
+        let entry = store
+            .pugu_rows
+            .get(&row_key(&ws, "post:p-m9"))
+            .expect("row state");
+        assert_eq!(entry.status, RowSyncStatus::Pending);
+        assert!(store
+            .pugu_audit
+            .iter()
+            .any(|a| a.huuk_id == "post:p-m9" && a.result.starts_with("error")));
     }
 }
