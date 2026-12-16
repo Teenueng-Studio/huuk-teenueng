@@ -2519,7 +2519,12 @@ pub async fn add_post(
     }
     validate_post(&post, &store.setup)?;
     store.posts.push(post.clone());
-    store.post_workspace.insert(post.id.clone(), ws_id);
+    store.post_workspace.insert(post.id.clone(), ws_id.clone());
+    crate::pugu_sync::mark_dirty(
+        &mut store,
+        &ws_id,
+        &crate::pugu_sync::post_huuk_id(&post.id),
+    );
     Ok(Json(post))
 }
 
@@ -2575,6 +2580,12 @@ pub async fn update_post(
     }
     validate_post(&candidate, &setup)?;
     *post = candidate;
+    crate::pugu_sync::mark_dirty(&mut store, &ws_id, &crate::pugu_sync::post_huuk_id(&id));
+    let post = store
+        .posts
+        .iter()
+        .find(|p| p.id == id)
+        .ok_or_else(|| ApiError::not_found("post not found"))?;
     Ok(Json(post.clone()))
 }
 
@@ -2608,6 +2619,8 @@ pub async fn delete_post(
             .unwrap_or("another user");
         return Err(ApiError::conflict(&format!("post is locked by {holder}")));
     }
+    let archived =
+        crate::pugu_sync::archived_row_for(&store, &ws_id, &crate::pugu_sync::post_huuk_id(&id));
     store.posts.remove(index);
     store.post_workspace.remove(&id);
     // Remove the post's imported metrics too; otherwise the performance views
@@ -2617,6 +2630,19 @@ pub async fn delete_post(
         .metric_workspace
         .retain(|key, _| !key.starts_with(&format!("{id}:")));
     tracing::info!(post = %id, "post deleted");
+    drop(store);
+    if let Some(row) = archived {
+        let state = s.clone();
+        tokio::spawn(async move {
+            crate::pugu_sync::archive_row(
+                &state,
+                &ws_id,
+                &crate::pugu_sync::post_huuk_id(&id),
+                row,
+            )
+            .await;
+        });
+    }
     Ok(Json(serde_json::json!({ "ok": true })))
 }
 
@@ -2826,7 +2852,12 @@ pub async fn promote_idea(
         i.done = true;
     }
     store.posts.push(post.clone());
-    store.post_workspace.insert(post.id.clone(), ws_id);
+    store.post_workspace.insert(post.id.clone(), ws_id.clone());
+    crate::pugu_sync::mark_dirty(
+        &mut store,
+        &ws_id,
+        &crate::pugu_sync::post_huuk_id(&post.id),
+    );
     Ok(Json(post))
 }
 
@@ -5143,6 +5174,7 @@ fn unique_slug(existing: &[Content], base: &str, exclude_id: Option<&str>) -> St
 pub fn promote_due_scheduled(store: &mut Store) -> bool {
     let now = Utc::now();
     let mut changed = false;
+    let mut promoted: Vec<String> = Vec::new();
     for c in store.content.iter_mut() {
         if c.status != "scheduled" {
             continue;
@@ -5161,6 +5193,12 @@ pub fn promote_due_scheduled(store: &mut Store) -> bool {
             c.updated_at = stamp;
             c.version += 1;
             changed = true;
+            promoted.push(c.id.clone());
+        }
+    }
+    for id in promoted {
+        if let Some(ws) = store.content_workspace.get(&id).cloned() {
+            crate::pugu_sync::mark_dirty(store, &ws, &crate::pugu_sync::content_huuk_id(&id));
         }
     }
     changed
@@ -5354,7 +5392,14 @@ pub async fn create_content(
     content.slug = unique_slug(&store.content, &content.slug, None);
     validate_content(&content)?;
     store.content.push(content.clone());
-    store.content_workspace.insert(content.id.clone(), ws_id);
+    store
+        .content_workspace
+        .insert(content.id.clone(), ws_id.clone());
+    crate::pugu_sync::mark_dirty(
+        &mut store,
+        &ws_id,
+        &crate::pugu_sync::content_huuk_id(&content.id),
+    );
     Ok(Json(content_view(content)))
 }
 
@@ -5422,6 +5467,7 @@ pub async fn update_content(
     candidate.version = store.content[index].version + 1;
     candidate.updated_at = now_iso();
     store.content[index] = candidate.clone();
+    crate::pugu_sync::mark_dirty(&mut store, &ws_id, &crate::pugu_sync::content_huuk_id(&id));
     Ok(Json(content_view(candidate)))
 }
 
@@ -5454,6 +5500,8 @@ pub async fn publish_content(
     content.scheduled_for = None;
     content.updated_at = stamp;
     content.version += 1;
+    crate::pugu_sync::mark_dirty(&mut store, &ws_id, &crate::pugu_sync::content_huuk_id(&id));
+    let content = &store.content[index];
     Ok(Json(content_view(content.clone())))
 }
 
@@ -5485,6 +5533,8 @@ pub async fn unpublish_content(
     content.published_at = None;
     content.updated_at = stamp;
     content.version += 1;
+    crate::pugu_sync::mark_dirty(&mut store, &ws_id, &crate::pugu_sync::content_huuk_id(&id));
+    let content = &store.content[index];
     Ok(Json(content_view(content.clone())))
 }
 
@@ -5520,6 +5570,8 @@ pub async fn schedule_content(
     content.scheduled_for = Some(when.to_rfc3339_opts(SecondsFormat::Secs, true));
     content.updated_at = stamp;
     content.version += 1;
+    crate::pugu_sync::mark_dirty(&mut store, &ws_id, &crate::pugu_sync::content_huuk_id(&id));
+    let content = &store.content[index];
     Ok(Json(content_view(content.clone())))
 }
 
@@ -5535,6 +5587,8 @@ pub async fn delete_content(
         return Err(ApiError::not_found("content not found"));
     }
     let before = store.content.len();
+    let archived =
+        crate::pugu_sync::archived_row_for(&store, &ws_id, &crate::pugu_sync::content_huuk_id(&id));
     store.content.retain(|c| c.id != id);
     if store.content.len() == before {
         return Err(ApiError::not_found("content not found"));
@@ -5549,6 +5603,19 @@ pub async fn delete_content(
     // Public review links must not outlive their content. The public endpoint
     // already returns 404, but deleting the rows avoids orphaned PII/comments.
     store.reviews.retain(|review| review.content_id != id);
+    drop(store);
+    if let Some(row) = archived {
+        let state = s.clone();
+        tokio::spawn(async move {
+            crate::pugu_sync::archive_row(
+                &state,
+                &ws_id,
+                &crate::pugu_sync::content_huuk_id(&id),
+                row,
+            )
+            .await;
+        });
+    }
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -5587,7 +5654,14 @@ pub async fn duplicate_content(
     copy.updated_at = stamp;
     copy.revisions = Vec::new();
     store.content.push(copy.clone());
-    store.content_workspace.insert(copy.id.clone(), ws_id);
+    store
+        .content_workspace
+        .insert(copy.id.clone(), ws_id.clone());
+    crate::pugu_sync::mark_dirty(
+        &mut store,
+        &ws_id,
+        &crate::pugu_sync::content_huuk_id(&copy.id),
+    );
     Ok(Json(content_view(copy)))
 }
 

@@ -16,6 +16,7 @@ pub mod oauth;
 pub mod pugu;
 pub mod pugu_brain;
 pub mod pugu_link;
+pub mod pugu_sync;
 pub mod realtime;
 pub mod repo;
 pub mod review;
@@ -470,6 +471,15 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/integrations/pugu/brand-brain/apply",
             post(pugu_brain::apply_brand_brain),
+        )
+        .route(
+            "/api/integrations/pugu/sync-state",
+            get(pugu_sync::sync_state),
+        )
+        .route(
+            "/api/integrations/pugu/sync/retry",
+            post(pugu_sync::retry_sync),
+        )
         );
     if docs_enabled() {
         router = router
