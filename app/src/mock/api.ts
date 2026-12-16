@@ -14,7 +14,7 @@ import type {
 import { PERMISSIONS, type Permission } from '@/core/domain'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthMode, OauthStatus, OauthStart, OauthPending, AccountInfo,
-  PuguLinkStatus, BrandBrainView,
+  PuguLinkStatus, BrandBrainView, PuguSyncState,
   ContentDraft, ContentPatchInput, CreatedAccount,
   PublicReview, ReviewComment, ReviewCommentInput, ReviewCommentResult, ReviewDecision,
   ReviewDecisionInput, ReviewDecisionResult, ReviewLinkCreateOptions, ReviewLinkCreated, ReviewLinkSummary,
@@ -1399,41 +1399,6 @@ export async function unlinkPugu(): Promise<{ ok: boolean }> {
   return { ok: true }
 }
 
-const mockPuguSync: Record<string, { status: 'synced' | 'pending' | 'conflict'; updatedAt: string; lastError: string | null }> = {}
-
-export interface MockPuguSyncState {
-  rows: {
-    huukId: string
-    status: 'synced' | 'pending' | 'conflict'
-    hash: string
-    updatedAt: string
-    lastError: string | null
-  }[]
-  audit: { at: string; workspaceId: string; huukId: string; op: string; result: string }[]
-}
-
-export async function getPuguSyncState(): Promise<MockPuguSyncState> {
-  await wait(40)
-  return {
-    rows: Object.entries(mockPuguSync).map(([huukId, row]) => ({
-      huukId,
-      status: row.status,
-      hash: 'mock',
-      updatedAt: row.updatedAt,
-      lastError: row.lastError,
-    })),
-    audit: [],
-  }
-}
-
-export async function retryPuguSync(huukId: string): Promise<{ ok: boolean }> {
-  await wait(40)
-  requirePerm('platforms.manage')
-  if (!mockPugu.linked) throw new Error('link a Pugu workspace first (Settings → Integrations)')
-  mockPuguSync[huukId] = { status: 'synced', updatedAt: new Date().toISOString(), lastError: null }
-  return { ok: true }
-}
-
 const mockBrain: BrandBrainView = {
   voices: [
     {
@@ -1468,6 +1433,30 @@ export async function getBrandBrain(_refresh = false): Promise<BrandBrainView> {
   await wait(40)
   if (!mockPugu.linked) throw new Error('link a Pugu workspace first (Settings → Integrations)')
   return clone(mockBrain)
+}
+
+const mockPuguSync: Record<string, { status: 'synced' | 'pending' | 'conflict'; updatedAt: string; lastError: string | null }> = {}
+
+export async function getPuguSyncState(): Promise<PuguSyncState> {
+  await wait(40)
+  return {
+    rows: Object.entries(mockPuguSync).map(([huukId, row]) => ({
+      huukId,
+      status: row.status,
+      hash: 'mock',
+      updatedAt: row.updatedAt,
+      lastError: row.lastError,
+    })),
+    audit: [],
+  }
+}
+
+export async function retryPuguSync(huukId: string): Promise<{ ok: boolean }> {
+  await wait(40)
+  requirePerm('platforms.manage')
+  if (!mockPugu.linked) throw new Error('link a Pugu workspace first (Settings → Integrations)')
+  mockPuguSync[huukId] = { status: 'synced', updatedAt: new Date().toISOString(), lastError: null }
+  return { ok: true }
 }
 
 export async function applyBrandBrain(input: {
@@ -2154,6 +2143,7 @@ const _api: Api = {
   duplicateAdCampaign, createAdBoost,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
   getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain,
+  getPuguSyncState, retryPuguSync,
   createAccount,
   listContent, getContent, createContent, updateContent, publishContent, unpublishContent,
   scheduleContent, deleteContent, duplicateContent, listContentRevisions, getContentRevision,

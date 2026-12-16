@@ -539,7 +539,20 @@ export function useUnlinkPugu() {
 
 /** Brand Brain cache for the active workspace's linked Pugu workspace. */
 export function useBrandBrain() {
-  return useQuery({ queryKey: [...qk.platforms, 'pugu-brain'], queryFn: () => api.getBrandBrain() })
+  return useQuery({ queryKey: [...qk.platforms, 'pugu-brain'], queryFn: () => api.getBrandBrain() });
+}
+
+/** Per-row Pugu sync state for the active workspace. */
+export function usePuguSyncState() {
+  return useQuery({ queryKey: [...qk.platforms, 'pugu-sync'], queryFn: api.getPuguSyncState });
+}
+
+export function useRetryPuguSync() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.retryPuguSync,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...qk.platforms, 'pugu-sync'] }),
+  })
 }
 
 export function useRefreshBrandBrain() {

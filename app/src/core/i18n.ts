@@ -587,6 +587,7 @@ const en: Record<string, string> = {
   'pugu.linkFailed': 'Pugu link failed',
   'pugu.brainTitle': 'Brand Brain (Pugu)',
   'pugu.refresh': 'Refresh',
+  'pugu.retry': 'Retry sync',
   'pugu.stale': 'stale',
   'pugu.staleHint': 'Pugu is unreachable — showing the last synced copy. It will refresh when Pugu is back.',
   'pugu.voices': 'Voice',

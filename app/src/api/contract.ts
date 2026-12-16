@@ -79,6 +79,29 @@ export interface BrandBrainView {
   stale: boolean
 }
 
+export type PuguRowStatus = 'synced' | 'pending' | 'conflict'
+
+export interface PuguRowSync {
+  huukId: string
+  status: PuguRowStatus
+  hash: string
+  updatedAt: string
+  lastError: string | null
+}
+
+export interface PuguAuditEntry {
+  at: string
+  workspaceId: string
+  huukId: string
+  op: string
+  result: string
+}
+
+export interface PuguSyncState {
+  rows: PuguRowSync[]
+  audit: PuguAuditEntry[]
+}
+
 export interface OauthStatus {
   platform: PlatformId
   mode: OauthMode
@@ -349,6 +372,8 @@ export interface Api {
   getPuguLinkStatus(): Promise<PuguLinkStatus>
   linkPugu(): Promise<{ url: string }>
   unlinkPugu(): Promise<{ ok: boolean }>
+  getPuguSyncState(): Promise<PuguSyncState>
+  retryPuguSync(huukId: string): Promise<{ ok: boolean }>
   /** Brand Brain sync (#45). */
   getBrandBrain(refresh?: boolean): Promise<BrandBrainView>
   applyBrandBrain(input: { voiceId?: string; audienceId?: string }): Promise<{ ok: boolean; voice?: string | null; audience?: string | null }>
