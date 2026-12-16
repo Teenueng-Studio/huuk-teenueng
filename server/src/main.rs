@@ -166,6 +166,9 @@ async fn main() {
     let live_task = content_planner_server::live::spawn_refresh_loop(state.clone());
     // Pulls the Meta Ads mirror on its own, slower schedule (ADS_REFRESH_MIN).
     let ads_task = content_planner_server::ads::spawn_ads_loop(state.clone());
+    // Pushes Huuk planner/content rows to linked Pugu calendars and pulls
+    // Pugu-side edits (30 s poll, ~2 s debounce after local changes).
+    let pugu_sync_task = content_planner_server::pugu_sync::spawn_pugu_sync_loop(state.clone());
     // Promotes scheduled content even when no client is reading the studio.
     let schedule_task = spawn_schedule_loop(state.clone());
     // In-memory-only deployments have no persist loop to prune expired state.
@@ -241,6 +244,7 @@ async fn main() {
 
     live_task.abort();
     ads_task.abort();
+    pugu_sync_task.abort();
     schedule_task.abort();
     if let Some(task) = prune_task {
         task.abort();

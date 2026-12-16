@@ -232,6 +232,11 @@ pub struct Store {
     /// Brand Brain cache per linked workspace (memory-only; refetched after a
     /// restart, stale copy served on Pugu outages).
     pub pugu_brain: HashMap<String, crate::pugu_brain::CachedBrain>,
+    /// Pugu calendar row sync state, keyed `{workspace_id}:{huukId}`
+    /// (memory-only; rebuilt by push/pull, never persisted).
+    pub pugu_rows: HashMap<String, crate::pugu_sync::PuguRowSync>,
+    /// Last successful Pugu pull per workspace, RFC3339 (used as `updated_since`).
+    pub pugu_last_poll: HashMap<String, String>,
     /// Pending Composio Connect Link attempts (memory-only, never persisted).
     pub composio_pending: HashMap<String, crate::composio::PendingConnect>,
     /// Active Composio session MCP endpoints (memory-only; a restart leaves
@@ -3516,6 +3521,8 @@ impl Store {
             pugu: crate::pugu::PuguSettings::from_env(),
             composio_pending: HashMap::new(),
             pugu_brain: HashMap::new(),
+            pugu_rows: HashMap::new(),
+            pugu_last_poll: HashMap::new(),
             mcp_sessions: HashMap::new(),
             oauth_states: HashMap::new(),
             oauth_picks: HashMap::new(),

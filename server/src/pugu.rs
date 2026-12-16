@@ -80,6 +80,22 @@ impl PuguSettings {
         self.service_token.is_some()
     }
 
+    /// Test-only constructor: explicit base URL instead of process env, so
+    /// parallel tests never race on `PUGU_*` variables.
+    #[cfg(test)]
+    pub(crate) fn for_tests(base: &str, token: Option<&str>, timeout: Duration) -> Self {
+        Self {
+            service_token: token.map(str::to_string),
+            base_url: base.trim_end_matches('/').to_string(),
+            timeout,
+            http: reqwest::Client::builder()
+                .timeout(timeout)
+                .connect_timeout(Duration::from_secs(5))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new()),
+        }
+    }
+
     pub fn timeout(&self) -> Duration {
         self.timeout
     }
