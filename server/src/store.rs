@@ -229,6 +229,9 @@ pub struct Store {
     /// Composio project settings (from env; empty ⇒ direct-OAuth/mock mode).
     pub composio: crate::composio::ComposioSettings,
     pub pugu: crate::pugu::PuguSettings,
+    /// Brand Brain cache per linked workspace (memory-only; refetched after a
+    /// restart, stale copy served on Pugu outages).
+    pub pugu_brain: HashMap<String, crate::pugu_brain::CachedBrain>,
     /// Pending Composio Connect Link attempts (memory-only, never persisted).
     pub composio_pending: HashMap<String, crate::composio::PendingConnect>,
     /// Active Composio session MCP endpoints (memory-only; a restart leaves
@@ -3512,6 +3515,7 @@ impl Store {
             composio: crate::composio::ComposioSettings::from_env(),
             pugu: crate::pugu::PuguSettings::from_env(),
             composio_pending: HashMap::new(),
+            pugu_brain: HashMap::new(),
             mcp_sessions: HashMap::new(),
             oauth_states: HashMap::new(),
             oauth_picks: HashMap::new(),

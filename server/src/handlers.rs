@@ -6410,6 +6410,7 @@ mod image_tests {
             | ApiError::Unauthorized(m)
             | ApiError::Forbidden(m)
             | ApiError::Conflict(m)
+            | ApiError::BadGateway(m)
             | ApiError::PayloadTooLarge(m)
             | ApiError::TooManyRequests(m)
             | ApiError::NotImplemented(m)

@@ -110,6 +110,20 @@ impl PuguSettings {
         body: Option<Value>,
     ) -> Result<Value, String> {
         let token = self.token()?.to_string();
+        self.request_as(method, path, body, &token).await
+    }
+
+    /// Same as [`request`], but with an explicit workspace-scoped credential
+    /// (sealed per workspace at link time, #44). Handlers resolve it from the
+    /// vault and pass it here; the service token stays the default.
+    pub async fn request_as(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<Value>,
+        credential: &str,
+    ) -> Result<Value, String> {
+        let token = credential.to_string();
         let url = format!("{}/{}", self.base_url, path.trim_start_matches('/'));
         let attempts = if method == reqwest::Method::GET { 3 } else { 1 };
         let mut last_error = String::new();
@@ -202,29 +216,62 @@ impl PuguSettings {
 
     /// Reads the Brand Brain read model for a linked Pugu workspace (#45).
     pub async fn brand_brain(&self, pugu_workspace_id: &str) -> Result<Value, String> {
-        self.request(
+        let token = self.token()?.to_string();
+        self.brand_brain_as(pugu_workspace_id, &token).await
+    }
+
+    /// Same, with an explicit workspace-scoped credential (#44 handoff).
+    pub async fn brand_brain_as(
+        &self,
+        pugu_workspace_id: &str,
+        credential: &str,
+    ) -> Result<Value, String> {
+        self.request_as(
             reqwest::Method::GET,
             &format!("/api/integrations/huuk/brand-brain?workspace={pugu_workspace_id}"),
             None,
+            credential,
         )
         .await
     }
 
     /// Lists content-calendar rows changed since `updated_since` (#46).
     pub async fn list_calendar_rows(&self, updated_since: Option<&str>) -> Result<Value, String> {
+        let token = self.token()?.to_string();
+        self.list_calendar_rows_as(updated_since, &token).await
+    }
+
+    /// Same, with an explicit workspace-scoped credential.
+    pub async fn list_calendar_rows_as(
+        &self,
+        updated_since: Option<&str>,
+        credential: &str,
+    ) -> Result<Value, String> {
         let path = match updated_since {
             Some(since) => format!("/api/integrations/huuk/calendar?updated_since={since}"),
             None => "/api/integrations/huuk/calendar".to_string(),
         };
-        self.request(reqwest::Method::GET, &path, None).await
+        self.request_as(reqwest::Method::GET, &path, None, credential)
+            .await
     }
 
     /// Idempotent upserts keyed by each row's `huukId` (#46/#47).
     pub async fn upsert_calendar_rows(&self, rows: Value) -> Result<Value, String> {
-        self.request(
+        let token = self.token()?.to_string();
+        self.upsert_calendar_rows_as(rows, &token).await
+    }
+
+    /// Same, with an explicit workspace-scoped credential.
+    pub async fn upsert_calendar_rows_as(
+        &self,
+        rows: Value,
+        credential: &str,
+    ) -> Result<Value, String> {
+        self.request_as(
             reqwest::Method::POST,
             "/api/integrations/huuk/calendar/upsert",
             Some(serde_json::json!({ "rows": rows })),
+            credential,
         )
         .await
     }
