@@ -838,6 +838,8 @@ export interface Content {
   body: string
   excerpt: string
   heroImageUrl: string
+  puguEntryIds: string[]
+  puguEntryTitles: string[]
   tags: string[]
   seoTitle: string
   seoDescription: string
@@ -898,6 +900,8 @@ export const content: Content[] = [
     body: '# Why slow mornings changed our year\n\nWe started filming before sunrise and learned more about our audience than any analytics dashboard told us.\n\n## What changed\n\n- We plan one meaningful post per day, not five rushed ones\n- The first hour is offline: no notifications, just notes\n- Every caption is written the evening before\n\n> Consistency is a byproduct of a calm routine, not the other way around.\n\nRead more on the [planner](#/planner/2).',
     excerpt: 'Our editorial experiment: one calm hour before the city wakes, and the content it produced.',
     heroImageUrl: '',
+    puguEntryIds: [],
+    puguEntryTitles: [],
     tags: ['routine', 'behind-the-scenes'],
     seoTitle: 'Slow mornings, better content',
     seoDescription: 'A calm morning routine changed how we plan and publish content.',
@@ -925,6 +929,8 @@ export const content: Content[] = [
     body: '## Shot list\n\n1. Kitchen counter reset\n2. Desk before/after\n3. Golden hour close-ups\n\n_Add captions before publishing._',
     excerpt: 'Set photos, mistakes and the gear that survived the day.',
     heroImageUrl: '',
+    puguEntryIds: [],
+    puguEntryTitles: [],
     tags: ['behind-the-scenes'],
     seoTitle: '',
     seoDescription: '',
@@ -945,6 +951,8 @@ export const content: Content[] = [
     body: '**Save the date** — the new spring collection lands March 1.\n\nJoin the newsletter for first access.',
     excerpt: 'The spring collection lands March 1 — here is what to expect.',
     heroImageUrl: '',
+    puguEntryIds: [],
+    puguEntryTitles: [],
     tags: ['launch', 'event'],
     seoTitle: 'March launch',
     seoDescription: 'Spring collection launching March 1.',

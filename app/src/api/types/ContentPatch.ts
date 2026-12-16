@@ -9,7 +9,7 @@ version: number | null, title: string | null, slug: string | null, kind: string 
  * Only `draft`/`review`/`archived` may be set through a patch;
  * publishing/scheduling use their own endpoints.
  */
-status: string | null, body: string | null, excerpt: string | null, heroImageUrl: string | null, tags: Array<string> | null, seoTitle: string | null, seoDescription: string | null, 
+status: string | null, body: string | null, excerpt: string | null, heroImageUrl: string | null, puguEntryIds: Array<string> | null, puguEntryTitles: Array<string> | null, tags: Array<string> | null, seoTitle: string | null, seoDescription: string | null, 
 /**
  * Free-text revision note stored with the pre-edit snapshot.
  */

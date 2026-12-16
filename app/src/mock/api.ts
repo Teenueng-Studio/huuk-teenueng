@@ -1395,6 +1395,7 @@ export async function unlinkPugu(): Promise<{ ok: boolean }> {
   mockPugu.workspaceId = ''
   mockPugu.workspaceName = ''
   mockPugu.linkedAt = null
+  for (const key of Object.keys(mockPuguSync)) delete mockPuguSync[key]
   return { ok: true }
 }
 
@@ -1446,6 +1447,7 @@ export async function getPuguSyncState(): Promise<PuguSyncState> {
       updatedAt: row.updatedAt,
       lastError: row.lastError,
     })),
+    audit: [],
   }
 }
 
@@ -1623,6 +1625,8 @@ export async function createContent(draft: ContentDraft): Promise<Content> {
     body: draft.body ?? '',
     excerpt: draft.excerpt ?? '',
     heroImageUrl: draft.heroImageUrl ?? '',
+    puguEntryIds: [...(draft.puguEntryIds ?? [])],
+    puguEntryTitles: [...(draft.puguEntryTitles ?? [])],
     tags: [...(draft.tags ?? [])],
     seoTitle: draft.seoTitle ?? '',
     seoDescription: draft.seoDescription ?? '',
@@ -1659,6 +1663,8 @@ export async function updateContent(id: string, patch: ContentPatchInput): Promi
     ...('body' in patch ? { body: patch.body! } : {}),
     ...('excerpt' in patch ? { excerpt: patch.excerpt! } : {}),
     ...('heroImageUrl' in patch ? { heroImageUrl: patch.heroImageUrl! } : {}),
+    ...('puguEntryIds' in patch ? { puguEntryIds: [...patch.puguEntryIds!] } : {}),
+    ...('puguEntryTitles' in patch ? { puguEntryTitles: [...patch.puguEntryTitles!] } : {}),
     ...('tags' in patch ? { tags: [...patch.tags!] } : {}),
     ...('seoTitle' in patch ? { seoTitle: patch.seoTitle! } : {}),
     ...('seoDescription' in patch ? { seoDescription: patch.seoDescription! } : {}),
@@ -1675,6 +1681,8 @@ export async function updateContent(id: string, patch: ContentPatchInput): Promi
     body: candidate.body,
     excerpt: candidate.excerpt,
     heroImageUrl: candidate.heroImageUrl,
+    puguEntryIds: candidate.puguEntryIds,
+    puguEntryTitles: candidate.puguEntryTitles,
     tags: candidate.tags,
     seoTitle: candidate.seoTitle,
     seoDescription: candidate.seoDescription,

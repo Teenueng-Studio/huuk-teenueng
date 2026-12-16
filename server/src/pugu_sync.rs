@@ -925,6 +925,8 @@ mod tests {
                 body: String::new(),
                 excerpt: "Excerpt".into(),
                 hero_image_url: String::new(),
+                pugu_entry_ids: vec![],
+                pugu_entry_titles: vec![],
                 tags: vec![],
                 seo_title: String::new(),
                 seo_description: String::new(),

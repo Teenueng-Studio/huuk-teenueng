@@ -11,6 +11,8 @@ import {
 import { renderMarkdown } from '@/core/markdown'
 import { currentUser } from '@/core/auth'
 import { t } from '@/core/i18n'
+import { puguEntryUrl, puguSheetRowUrl } from '@/core/pugu'
+import { usePuguLinkStatus } from '@/core/queries'
 import Drawer from '@/components/overlays/Drawer.vue'
 import { Input, InputGroup, Label, Select, Textarea } from '@/components/ui'
 import ReviewShareModal from '@/components/review/ReviewShareModal.vue'
@@ -23,6 +25,64 @@ const { can, authRequired } = usePermission()
 const { data: brand } = useBrand()
 const { data: brain } = useBrandBrain()
 const brainPillars = computed(() => brain.value?.pillars ?? [])
+const { data: puguLink } = usePuguLinkStatus()
+const contentPuguUrl = computed(() => {
+  if (!content.value || !puguLink.value?.puguWorkspaceId) return null
+  return puguSheetRowUrl(puguLink.value.puguWorkspaceId, `content:${content.value.id}`)
+})
+const entryQuery = ref('')
+
+interface BrainEntryRef {
+  id: string
+  title: string
+  kind: 'voice' | 'audience' | 'product' | 'pillar'
+  entryType: string
+}
+
+const allBrainEntries = computed<BrainEntryRef[]>(() => {
+  const out: BrainEntryRef[] = []
+  const push = (
+    items: readonly { id: string; title?: string; name?: string; message?: string }[] | undefined,
+    kind: BrainEntryRef['kind'],
+    entryType: string,
+  ) => {
+    for (const item of items ?? []) {
+      if (!item.id) continue
+      out.push({ id: item.id, title: item.title || item.name || item.message || item.id, kind, entryType })
+    }
+  }
+  const b = brain.value
+  push(b?.voices, 'voice', 'voice')
+  push(b?.audiences, 'audience', 'audiences')
+  push(b?.products, 'product', 'products')
+  push(b?.pillars, 'pillar', 'messaging-pillars')
+  return out
+})
+const matchingEntries = computed(() => {
+  const q = entryQuery.value.trim().toLowerCase()
+  if (!q) return []
+  return allBrainEntries.value.filter((entry) => entry.title.toLowerCase().includes(q))
+})
+function entryTypeOf(id: string): string {
+  return allBrainEntries.value.find((entry) => entry.id === id)?.entryType ?? 'voice'
+}
+function attachPuguEntry(entry: BrainEntryRef): void {
+  if (!draft.value || !canEdit.value) return
+  if (draft.value.puguEntryIds.includes(entry.id)) return
+  draft.value.puguEntryIds.push(entry.id)
+  draft.value.puguEntryTitles.push(entry.title)
+}
+function detachPuguEntry(id: string): void {
+  if (!draft.value || !canEdit.value) return
+  const at = draft.value.puguEntryIds.indexOf(id)
+  if (at >= 0) {
+    draft.value.puguEntryIds.splice(at, 1)
+    draft.value.puguEntryTitles.splice(at, 1)
+  }
+}
+function openPuguEntry(id: string): void {
+  window.open(puguEntryUrl(entryTypeOf(id), undefined, id), '_blank', 'noopener')
+}
 const { data: platforms } = usePlatforms()
 
 const canWrite = computed(() => can('content.write'))
@@ -63,6 +123,8 @@ interface Editable {
   body: string
   excerpt: string
   heroImageUrl: string
+  puguEntryIds: string[]
+  puguEntryTitles: string[]
   tagsText: string
   seoTitle: string
   seoDescription: string
@@ -84,6 +146,8 @@ function fromContent(c: Content): Editable {
     body: c.body,
     excerpt: c.excerpt,
     heroImageUrl: c.heroImageUrl,
+    puguEntryIds: [...(c.puguEntryIds ?? [])],
+    puguEntryTitles: [...(c.puguEntryTitles ?? [])],
     tagsText: c.tags.join(', '),
     seoTitle: c.seoTitle,
     seoDescription: c.seoDescription,
@@ -276,6 +340,8 @@ async function save(note?: string, silent = false): Promise<boolean> {
         body: value.body,
         excerpt: value.excerpt,
         heroImageUrl: value.heroImageUrl,
+        puguEntryIds: [...value.puguEntryIds],
+        puguEntryTitles: [...value.puguEntryTitles],
         tags: parseTags(value.tagsText),
         seoTitle: value.seoTitle,
         seoDescription: value.seoDescription,
@@ -911,6 +977,9 @@ function formatStamp(stamp: string): string {
             <span class="studio-field-label">{{ t('studio.contextAudience') }}</span>
             <p class="m-0 text-sm">{{ brand?.audience || '—' }}</p>
           </div>
+          <div v-if="contentPuguUrl" class="studio-field">
+            <a :href="contentPuguUrl" target="_blank" rel="noopener" class="text-sm">{{ t('pugu.openInPugu') }} ↗</a>
+          </div>
           <div class="studio-field">
             <span class="studio-field-label">{{ t('studio.contextPillars') }}</span>
             <div v-if="brainPillars.length" class="studio-tagbox">
@@ -919,6 +988,32 @@ function formatStamp(stamp: string): string {
               </span>
             </div>
             <p v-else class="m-0 text-sm muted">{{ t('studio.contextEmpty') }}</p>
+          </div>
+          <div class="studio-field">
+            <span class="studio-field-label">{{ t('studio.contextEntries') }}</span>
+            <div v-if="draft" class="studio-tagbox">
+              <span v-for="(entryId, i) in draft.puguEntryIds" :key="entryId" class="studio-tag" :title="draft.puguEntryTitles[i] ?? entryId">
+                <button type="button" class="studio-tag-open" :title="t('pugu.openInPugu')" :aria-label="t('pugu.openInPugu')" @click="openPuguEntry(entryId)">↗</button>
+                {{ draft.puguEntryTitles[i] || entryId }}
+                <button type="button" class="studio-tag-remove" :disabled="!canEdit" :aria-label="t('studio.removeEntry', { title: draft.puguEntryTitles[i] || entryId })" @click="detachPuguEntry(entryId)">×</button>
+              </span>
+              <span v-if="!draft.puguEntryIds.length" class="text-xs muted">{{ t('studio.noEntries') }}</span>
+            </div>
+              <div class="studio-entry-search">
+                <Input v-model="entryQuery" :disabled="!canEdit || !allBrainEntries.length" :placeholder="t('studio.searchEntries')" />
+              <div v-if="entryQuery.trim() && matchingEntries.length" class="studio-entry-results">
+                <button
+                  v-for="entry in matchingEntries.slice(0, 8)"
+                  :key="entry.id"
+                  type="button"
+                  class="btn w-auto text-xs"
+                  :disabled="!canEdit || (draft?.puguEntryIds.includes(entry.id) ?? false)"
+                  @click="attachPuguEntry(entry)"
+                >
+                  {{ entry.title }} <span class="text-2xs muted">· {{ entry.kind }}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       </div>

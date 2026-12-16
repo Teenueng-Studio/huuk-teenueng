@@ -55,7 +55,7 @@ describe('mock Brand Brain', () => {
 })
 
 describe('mock Pugu sync state', () => {
-  it('starts empty, records retried rows as synced', async () => {
+  it('starts empty, records retried rows as synced, and can unlink', async () => {
     expect((await getPuguSyncState()).rows).toEqual([])
     await linkPugu()
     try {

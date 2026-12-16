@@ -4,6 +4,7 @@
 // Huuk's flat Brand. Huuk never overwrites local Brand fields by itself.
 import { computed, ref } from 'vue'
 import { useBrandBrain, useRefreshBrandBrain, useApplyBrandBrain, usePuguLinkStatus } from '@/core/queries'
+import { puguEntryUrl } from '@/core/pugu'
 import { t } from '@/core/i18n'
 import type { BrainVoice, BrainAudience, BrainProduct, BrainPillar } from '@/api/contract'
 
@@ -43,12 +44,11 @@ async function onApply(kind: 'voice' | 'audience', item: BrainVoice | BrainAudie
 }
 
 function openInPugu(entryType: string, entryId: string): void {
-  const ws = link.data.value?.puguWorkspaceId
-  const base = 'https://pugu.teenueng.com'
-  const url = ws
-    ? `${base}/entries?type=${encodeURIComponent(entryType)}&workspace=${encodeURIComponent(ws)}&entry=${encodeURIComponent(entryId)}`
-    : `${base}/entries?type=${encodeURIComponent(entryType)}`
-  window.open(url, '_blank', 'noopener')
+  window.open(
+    puguEntryUrl(entryType, link.data.value?.puguWorkspaceId, entryId),
+    '_blank',
+    'noopener',
+  )
 }
 
 const voices = computed(() => section<BrainVoice>(brain.data.value?.voices))

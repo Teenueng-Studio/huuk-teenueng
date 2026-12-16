@@ -1052,6 +1052,12 @@ pub struct Content {
     pub excerpt: String,
     #[serde(default)]
     pub hero_image_url: String,
+    /// Pugu Brand Brain entry references attached in the Studio picker
+    /// (parallel id/title lists; titles render the chips without a lookup).
+    #[serde(default)]
+    pub pugu_entry_ids: Vec<String>,
+    #[serde(default)]
+    pub pugu_entry_titles: Vec<String>,
     #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
@@ -1314,6 +1320,8 @@ pub struct ContentPatch {
     pub body: Option<String>,
     pub excerpt: Option<String>,
     pub hero_image_url: Option<String>,
+    pub pugu_entry_ids: Option<Vec<String>>,
+    pub pugu_entry_titles: Option<Vec<String>>,
     pub tags: Option<Vec<String>>,
     pub seo_title: Option<String>,
     pub seo_description: Option<String>,
@@ -1344,6 +1352,12 @@ impl ContentPatch {
         }
         if let Some(v) = self.hero_image_url {
             c.hero_image_url = v;
+        }
+        if let Some(v) = self.pugu_entry_ids {
+            c.pugu_entry_ids = v;
+        }
+        if let Some(v) = self.pugu_entry_titles {
+            c.pugu_entry_titles = v;
         }
         if let Some(v) = self.tags {
             c.tags = v;
