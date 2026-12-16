@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { safeHandoffUrl } from '@/core/oauth'
-import { getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain } from '@/mock/api'
+import { getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain, getPuguSyncState, retryPuguSync } from '@/mock/api'
 
 describe('safeHandoffUrl', () => {
   it('allows first-party Teenueng https URLs', () => {
@@ -51,5 +51,24 @@ describe('mock Brand Brain', () => {
     } finally {
       await unlinkPugu()
     }
+  })
+})
+
+describe('mock Pugu sync state', () => {
+  it('starts empty, records retried rows as synced, and can unlink', async () => {
+    expect((await getPuguSyncState()).rows).toEqual([])
+    await linkPugu()
+    try {
+      await expect(retryPuguSync('post:p-1')).resolves.toMatchObject({ ok: true })
+      const state = await getPuguSyncState()
+      expect(state.rows.map((r) => r.huukId)).toEqual(['post:p-1'])
+      expect(state.rows[0].status).toBe('synced')
+    } finally {
+      await unlinkPugu()
+    }
+  })
+
+  it('requires a link before retrying', async () => {
+    await expect(retryPuguSync('post:p-1')).rejects.toThrow(/link a Pugu workspace/)
   })
 })

@@ -3,8 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   usePosts, useUpdatePost, useAddPost, useDeletePost, useSetup, useLockPost, useUnlockPost,
-  usePermission, useBrandBrain,
+  usePermission, useBrandBrain, usePuguLinkStatus,
 } from '@/core/queries'
+import { puguSheetRowUrl } from '@/core/pugu'
 import { currentName } from '@/core/auth'
 import { t } from '@/core/i18n'
 import { activePlatforms, platformIdBySetupName } from '@/core/platforms'
@@ -205,6 +206,11 @@ function toggleLock(): void {
 }
 
 const brain = useBrandBrain()
+const puguLink = usePuguLinkStatus()
+const postPuguUrl = computed(() => {
+  if (!selected.value || !puguLink.data.value?.puguWorkspaceId) return null
+  return puguSheetRowUrl(puguLink.data.value.puguWorkspaceId, `post:${selected.value.id}`)
+})
 const pillarOptions = computed(() => {
   const options = [...(setup.value?.pillars ?? [])]
   const seen = new Set(options)
@@ -358,6 +364,9 @@ watch(
       :title="draft.topic || t('planner.newTopic')"
     >
     <template v-if="selected">
+    <div v-if="postPuguUrl" class="text-xs" style="margin-bottom: 8px;">
+      <a :href="postPuguUrl" target="_blank" rel="noopener">{{ t('pugu.openInPugu') }} ↗</a>
+    </div>
     <label class="lbl" for="post-topic">{{ t('planner.topic') }}</label>
     <input id="post-topic" class="field" v-model="draft.topic" />
     <div class="grid3">

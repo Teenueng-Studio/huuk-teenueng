@@ -278,6 +278,8 @@ export const ContentSchema = z.object({
   body: z.string(),
   excerpt: z.string(),
   heroImageUrl: z.string(),
+  puguEntryIds: z.array(z.string()),
+  puguEntryTitles: z.array(z.string()),
   tags: z.array(z.string()),
   seoTitle: z.string(),
   seoDescription: z.string(),

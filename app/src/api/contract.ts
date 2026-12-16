@@ -124,6 +124,8 @@ export interface ContentDraft {
   body?: string
   excerpt?: string
   heroImageUrl?: string
+  puguEntryIds?: string[]
+  puguEntryTitles?: string[]
   tags?: string[]
   seoTitle?: string
   seoDescription?: string
@@ -232,6 +234,8 @@ export interface ContentPatchInput {
   body?: string
   excerpt?: string
   heroImageUrl?: string
+  puguEntryIds?: string[]
+  puguEntryTitles?: string[]
   tags?: string[]
   seoTitle?: string
   seoDescription?: string
