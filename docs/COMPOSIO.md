@@ -67,6 +67,7 @@ were verified against the live Composio API.
 | `youtube` | Yes | Google OAuth |
 | `threads` | No | Create a Threads app and add its id/secret to a Composio Auth Config |
 | `tiktok` | No | Create a TikTok app and add its client key/secret; publishing needs an audited app |
+| `twitter` | No | Customer-owned X app (no managed OAuth); link the app to an X project |
 
 Without an Auth Config, session creation fails with
 `The following toolkits require auth configs but none exist and cannot be auto-created`.
@@ -144,8 +145,35 @@ involved):
   tokens — Composio holds them — so no per-workspace refresh mutex is needed
   in Huuk; concurrent uploads share the workspace's Composio account.
 
-Copy this pattern for X (#17): one Auth Config per toolkit,
-same per-workspace Connect callback binding, same disconnect flow.
+### X Auth Config
+
+One-time setup (dashboard access required; no secrets go in the repo).
+Composio has **no managed OAuth for X** — every customer connects with their
+own X developer app:
+
+1. Create an app in the X Developer Portal and **link it to a project**
+   (unlinked apps fail with `client-not-enrolled` / `App not linked to
+   project`). Request scopes `tweet.read`, `users.read` (identity) and
+   `tweet.write` (posting).
+2. Set the app's OAuth callback to **exactly the callback shown by the current
+   Composio auth-config flow** — not a legacy v1 callback from older examples.
+3. Create an X **Auth Config** in the Huuk Composio project (toolkit slug
+   `twitter`) with that app's client ID/secret.
+4. Verify per-workspace Connect and disconnect exactly like TikTok/Threads
+   above (`POST /api/composio/twitter/connect`,
+   `POST /api/platforms/x/disconnect`). No owner or shared X account is used;
+   Huuk stores only the account reference, never the token.
+
+Publishing scope decision (#17): **text (+ inline link) only** via
+`TWITTER_CREATION_OF_A_POST` (280 characters, X counts URLs/Unicode specially,
+so over-long text is rejected, never truncated). Media needs pre-uploaded
+`media_media_ids` (multi-step upload) and is a documented follow-up; app-only
+actions (search/counts) read the auth-config bearer token and are out of scope
+for Huuk, which publishes and reads the authenticated profile only.
+
+Copy this pattern for any future toolkit: one Auth Config per toolkit,
+same per-workspace Connect callback binding, same disconnect flow
+(Threads #16 and TikTok #15 already follow it).
 
 ## 3. Connect flow
 
@@ -165,6 +193,8 @@ path, used when `COMPOSIO_API_KEY` is unset.
 - Facebook: `FACEBOOK_CREATE_POST` / `FACEBOOK_CREATE_PHOTO_POST`
 - Instagram: `INSTAGRAM_CREATE_MEDIA_CONTAINER` → `INSTAGRAM_POST_IG_USER_MEDIA_PUBLISH`
 - Threads: `THREADS_CREATE_AND_SHARE_POST`
+- X: `TWITTER_CREATION_OF_A_POST` (text only, 280 chars); identity via
+  `TWITTER_USER_LOOKUP_ME`
 - Meta sync uses Proxy Execute against Graph so the existing parsers keep working.
 - Threads/YouTube/TikTok sync uses the toolkit list tools and merges into the
   workspace live mirror.

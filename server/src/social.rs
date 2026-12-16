@@ -730,6 +730,49 @@ pub async fn publish_instagram_composio(
     })
 }
 
+/// X posts are capped at 280 characters (provider rule; URLs and Unicode may
+/// count extra, so the adapter rejects over-long text instead of truncating).
+pub const MAX_X_TEXT_CHARS: usize = 280;
+
+/// Publishes a text post to X through Composio (`TWITTER_CREATION_OF_A_POST`).
+/// Scope decision (#17): text (+ inline link) only. Media needs pre-uploaded
+/// `media_media_ids` (a separate multi-step upload), so hero images are not
+/// attached; that is a documented follow-up, not a silent failure.
+pub async fn publish_x_composio(
+    composio: &crate::composio::ComposioSettings,
+    owner: &str,
+    connected_account_id: &str,
+    text: &str,
+) -> Result<SocialPublishResult, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Err("text is required".into());
+    }
+    if text.chars().count() > MAX_X_TEXT_CHARS {
+        return Err(format!(
+            "x text is too long (max {MAX_X_TEXT_CHARS} characters)"
+        ));
+    }
+    let data = composio
+        .execute(
+            "TWITTER_CREATION_OF_A_POST",
+            owner,
+            connected_account_id,
+            serde_json::json!({ "text": text }),
+        )
+        .await?;
+    let post_id = crate::composio::string_at(&data, &["id", "post_id", "tweet_id"])
+        .ok_or_else(|| "x publish response did not include an id".to_string())?
+        .to_string();
+    Ok(SocialPublishResult {
+        platform: "x".into(),
+        // Username-free form; works without an extra lookup.
+        url: format!("https://x.com/i/status/{post_id}"),
+        external_id: post_id,
+        published_at: Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true),
+    })
+}
+
 /// Publishes a Threads text or single-image post through Composio.
 pub async fn publish_threads_composio(
     composio: &crate::composio::ComposioSettings,

@@ -5893,9 +5893,9 @@ async fn publish_content_social_inner(
     } else {
         body.platform.trim()
     };
-    if !matches!(platform, "facebook" | "instagram" | "threads") {
+    if !matches!(platform, "facebook" | "instagram" | "threads" | "x") {
         return Err(ApiError::bad_request(
-            "supported publishing platforms: facebook, instagram, threads",
+            "supported publishing platforms: facebook, instagram, threads, x",
         ));
     }
 
@@ -6076,6 +6076,35 @@ async fn publish_content_social_inner(
             .map_err(|error| {
                 ApiError::bad_request(&format!("instagram publish failed: {error}"))
             })?;
+            Ok(Json(json!(result)))
+        }
+        "x" => {
+            // X has no direct-OAuth path in Huuk: publishing always goes
+            // through the workspace's Composio account.
+            if !composio.configured() {
+                return Err(ApiError::bad_request(
+                    "connect an X account with Composio before publishing",
+                ));
+            }
+            let account = store
+                .workspace(&ws_id)
+                .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "x"))
+                .and_then(|connection| connection.active_composio_account("twitter"))
+                .cloned()
+                .ok_or_else(|| {
+                    ApiError::bad_request("connect an X account with Composio before publishing")
+                })?;
+            let owner = crate::composio::owner_id(&ws_id);
+            let text = with_link(&message);
+            drop(store);
+            let result = crate::social::publish_x_composio(
+                &composio,
+                &owner,
+                &account.connected_account_id,
+                &text,
+            )
+            .await
+            .map_err(|error| ApiError::bad_request(&format!("x publish failed: {error}")))?;
             Ok(Json(json!(result)))
         }
         _ => {

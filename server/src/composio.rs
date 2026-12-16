@@ -70,6 +70,12 @@ pub const TOOLKITS: &[ToolkitSpec] = &[
         toolkit: "tiktok",
         platform: "tiktok",
     },
+    ToolkitSpec {
+        // Composio's X toolkit slug is "twitter" (OAUTH2, no managed app:
+        // every customer connects with their own X developer app).
+        toolkit: "twitter",
+        platform: "x",
+    },
 ];
 
 /// Toolkit slugs for a Huuk platform, in connect order.
@@ -120,6 +126,7 @@ pub fn toolkit_label(toolkit: &str) -> &str {
         "threads" => "Threads",
         "youtube" => "YouTube",
         "tiktok" => "TikTok",
+        "twitter" => "X",
         other => other,
     }
 }
@@ -156,6 +163,14 @@ pub fn mcp_tools_for(toolkit: &str) -> &'static [&'static str] {
             "TIKTOK_LIST_VIDEOS",
             "TIKTOK_GET_USER_STATS",
             "TIKTOK_UPLOAD_VIDEO",
+        ],
+        // Read + publish only. DMs, follows, lists and app-only
+        // search/counts (which need the auth-config bearer token) stay out,
+        // exactly like DMs/ad spend are excluded for the other toolkits.
+        "twitter" => &[
+            "TWITTER_USER_LOOKUP_ME",
+            "TWITTER_CREATION_OF_A_POST",
+            "TWITTER_POST_LOOKUP_BY_POST_ID",
         ],
         _ => &[],
     }
@@ -907,9 +922,12 @@ mod tests {
     fn platform_and_toolkit_mapping_is_stable() {
         assert_eq!(toolkits_for("meta"), vec!["facebook", "instagram"]);
         assert_eq!(toolkits_for("threads"), vec!["threads"]);
+        assert_eq!(toolkits_for("x"), vec!["twitter"]);
         assert_eq!(platform_for_toolkit("instagram"), Some("meta"));
         assert_eq!(platform_for_toolkit("tiktok"), Some("tiktok"));
+        assert_eq!(platform_for_toolkit("twitter"), Some("x"));
         assert_eq!(platform_for_toolkit("unknown"), None);
+        assert_eq!(toolkit_label("twitter"), "X");
         assert_eq!(owner_id("ws-1"), "huuk:ws-1");
     }
 
@@ -945,6 +963,9 @@ mod tests {
         );
         let generic = missing_auth_config_message("threads", raw).expect("mapped");
         assert!(generic.contains("docs/COMPOSIO.md#2-auth-configs"));
+        let x = missing_auth_config_message("twitter", raw).expect("mapped");
+        assert!(x.contains("twitter"), "names the toolkit: {x}");
+        assert!(x.contains("docs/COMPOSIO.md#2-auth-configs"));
     }
 
     #[test]

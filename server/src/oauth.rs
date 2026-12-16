@@ -189,6 +189,16 @@ pub const PROVIDERS: &[Provider] = &[
         scope_sep: " ",
         extra_auth_params: &[],
     },
+    Provider {
+        id: "x",
+        name: "X",
+        cred_key: "",
+        authorize_url: "",
+        token_url: "",
+        scopes: &[],
+        scope_sep: " ",
+        extra_auth_params: &[],
+    },
 ];
 
 pub fn provider(id: &str) -> Option<&'static Provider> {
@@ -1154,6 +1164,30 @@ async fn composio_identity(
                     display
                 } else {
                     String::new()
+                };
+                (handle, id)
+            }),
+        "twitter" => settings
+            .execute(
+                "TWITTER_USER_LOOKUP_ME",
+                &owner,
+                account_id,
+                json!({ "user_fields": ["id", "name", "username"] }),
+            )
+            .await
+            .map(|data| {
+                let id = crate::composio::find_string(&data, "id", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let username = crate::composio::find_string(&data, "username", 4)
+                    .map(str::to_string)
+                    .unwrap_or_default();
+                let handle = if username.is_empty() {
+                    // The connection still succeeds; the UI falls back to the
+                    // toolkit name until the next sync fills the handle in.
+                    String::new()
+                } else {
+                    format!("https://x.com/{username}")
                 };
                 (handle, id)
             }),
