@@ -3,8 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   usePosts, useUpdatePost, useAddPost, useDeletePost, useSetup, useLockPost, useUnlockPost,
-  usePermission, useBrandBrain,
+  usePermission, useBrandBrain, usePuguSyncState, useRetryPuguSync, usePuguLinkStatus,
 } from '@/core/queries'
+import { puguSheetRowUrl } from '@/core/pugu'
 import { currentName } from '@/core/auth'
 import { t } from '@/core/i18n'
 import { activePlatforms, platformIdBySetupName } from '@/core/platforms'
@@ -271,6 +272,33 @@ function save(): void {
   updatePost.mutate({ id: selected.value.id, patch })
 }
 
+const syncState = usePuguSyncState()
+const linkState = usePuguLinkStatus()
+const retrying = ref(false)
+const puguRow = computed(() => {
+  if (!selected.value) return null
+  const huukId = `post:${selected.value.id}`
+  return syncState.data.value?.rows.find((row) => row.huukId === huukId) ?? null
+})
+const puguRowUrl = computed(() => {
+  if (!puguRow.value) return null
+  return puguSheetRowUrl(linkState.data.value?.puguWorkspaceId ?? '', puguRow.value.huukId)
+})
+const puguError = ref('')
+const retryPugu = useRetryPuguSync()
+async function retryPuguSync(): Promise<void> {
+  if (!puguRow.value || retrying.value) return
+  retrying.value = true
+  puguError.value = ''
+  try {
+    await retryPugu.mutateAsync(puguRow.value.huukId)
+  } catch (e) {
+    puguError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    retrying.value = false
+  }
+}
+
 function togglePlatform(platform: string): void {
   const current = [...(draft.value.platforms ?? [])]
   const index = current.indexOf(platform)
@@ -423,6 +451,21 @@ watch(
       </div>
     </div>
     <div class="mt"><CopyBar :text="assembled" compact /></div>
+    <div v-if="puguRow" class="pugu-sync-row">
+      <span class="badge" :class="{
+        'badge-success': puguRow.status === 'synced',
+        'badge-warning': puguRow.status === 'pending',
+        'badge-danger': puguRow.status === 'conflict',
+      }">
+        Pugu: {{ puguRow.status }}
+      </span>
+      <span v-if="puguRow.lastError" class="text-2xs text-danger">{{ puguRow.lastError }}</span>
+      <a v-if="puguRowUrl" :href="puguRowUrl" target="_blank" rel="noopener" class="text-xs">{{ t('pugu.openInPugu') }}</a>
+      <button v-if="puguRow.status !== 'synced'" type="button" class="btn w-auto text-xs" :disabled="retrying" @click="retryPuguSync">
+        {{ t('pugu.retry') }}
+      </button>
+      <span v-if="puguError" class="text-2xs text-danger">{{ puguError }}</span>
+    </div>
     <p v-if="actionError" class="autherr" role="alert">{{ actionError }}</p>
     <p v-if="lockedByOther" class="muted">Row is being edited by {{ selected.lockedBy }} — saving is blocked.</p>
     </template>

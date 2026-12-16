@@ -479,7 +479,6 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
         .route(
             "/api/integrations/pugu/sync/retry",
             post(pugu_sync::retry_sync),
-        )
         );
     if docs_enabled() {
         router = router

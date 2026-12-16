@@ -11,7 +11,7 @@ import type {
 import type { BrandImageKind } from '@/core/images'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthStatus, OauthStart, OauthPending, AccountInfo,
-  PuguLinkStatus, BrandBrainView,
+  PuguLinkStatus, BrandBrainView, PuguSyncState,
   ContentDraft, ContentPatchInput, CreatedAccount,
   ReviewCommentInput, ReviewDecisionInput, ReviewLinkCreateOptions,
   SocialPublishInput,
@@ -451,6 +451,12 @@ export const linkPugu = (): Promise<{ url: string }> =>
 export const unlinkPugu = (): Promise<{ ok: boolean }> =>
   send('/api/integrations/pugu/link', 'DELETE')
 
+export const getPuguSyncState = (): Promise<PuguSyncState> =>
+  req('/api/integrations/pugu/sync-state')
+
+export const retryPuguSync = (huukId: string): Promise<{ ok: boolean }> =>
+  send('/api/integrations/pugu/sync/retry', 'POST', { huukId })
+
 export const getBrandBrain = (refresh = false): Promise<BrandBrainView> =>
   req(`/api/integrations/pugu/brand-brain${refresh ? '?refresh=1' : ''}`)
 
@@ -585,6 +591,7 @@ const _api: Api = {
   duplicateAdCampaign, createAdBoost,
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
   getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain,
+  getPuguSyncState, retryPuguSync,
   listWorkspaces, createWorkspace, renameWorkspace, deleteWorkspace,
   listWorkspaceMembers, addWorkspaceMember, removeWorkspaceMember,
   createAccount,

@@ -94,20 +94,15 @@ fn hash_value(value: &Value) -> String {
 /// Marks a row dirty so the background loop pushes it (never fails the
 /// calling write). No-op for unlinked workspaces and locked posts.
 pub fn mark_dirty(store: &mut crate::store::Store, workspace_id: &str, huuk_id: &str) {
-    let Some(workspace) = store.workspace(workspace_id) else {
-        return;
-    };
-    if workspace.pugu_workspace_id.is_empty() {
+    let linked = store
+        .workspace(workspace_id)
+        .is_some_and(|workspace| !workspace.pugu_workspace_id.is_empty());
+    if !linked {
         return;
     }
     if huuk_id.starts_with("post:") {
         let id = huuk_id.trim_start_matches("post:");
-        if workspace
-            .posts
-            .iter()
-            .find(|post| post.id == id)
-            .is_some_and(|post| post.locked_by.is_some())
-        {
+        if scoped_post(store, workspace_id, id).is_some_and(|post| post.locked_by.is_some()) {
             return;
         }
     }
@@ -125,10 +120,21 @@ pub fn mark_dirty(store: &mut crate::store::Store, workspace_id: &str, huuk_id: 
 
 /// Builds the Pugu row for a Huuk post or content item. `None` when the item
 /// is gone (the caller then archives instead).
+fn scoped_post<'a>(
+    store: &'a crate::store::Store,
+    workspace_id: &str,
+    id: &str,
+) -> Option<&'a crate::model::Post> {
+    if crate::store::Store::scoped_workspace(&store.post_workspace, id) != workspace_id {
+        return None;
+    }
+    store.posts.iter().find(|post| post.id == id)
+}
+
 fn build_row(store: &crate::store::Store, workspace_id: &str, huuk_id: &str) -> Option<Value> {
-    let workspace = store.workspace(workspace_id)?;
+    store.workspace(workspace_id)?;
     if let Some(id) = huuk_id.strip_prefix("post:") {
-        let post = workspace.posts.iter().find(|post| post.id == id)?;
+        let post = scoped_post(store, workspace_id, id)?;
         if post.locked_by.is_some() {
             return None;
         }
@@ -221,13 +227,15 @@ fn comparable_part(row: &Value) -> Value {
 
 /// Pushes one dirty row now. Idempotent upsert by `huukId`: safe to retry.
 pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Result<(), String> {
-    let (settings, pugu_ws, credential, row) = {
+    let (settings, credential, row) = {
         let mut store = state.write().await;
-        let workspace = store
-            .workspace(workspace_id)
-            .ok_or_else(|| "workspace not found".to_string())?;
-        if workspace.pugu_workspace_id.is_empty() {
-            return Err("Pugu is not linked for this workspace".to_string());
+        {
+            let workspace = store
+                .workspace(workspace_id)
+                .ok_or_else(|| "workspace not found".to_string())?;
+            if workspace.pugu_workspace_id.is_empty() {
+                return Err("Pugu is not linked for this workspace".to_string());
+            }
         }
         let credential = store
             .platform_token(workspace_id, "pugu")
@@ -241,14 +249,8 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
                 return Ok(());
             }
         };
-        (
-            store.pugu.clone(),
-            workspace.pugu_workspace_id.clone(),
-            credential,
-            row,
-        )
+        (store.pugu.clone(), credential, row)
     };
-    let _ = pugu_ws;
     match settings
         .upsert_calendar_rows_as(json!([row.clone()]), &credential)
         .await
@@ -286,37 +288,6 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
     }
 }
 
-/// Notes a Huuk-side delete: upserts an `Archived` row so Pugu keeps history
-/// instead of losing the row. Best-effort: failures are logged, never fatal.
-pub async fn note_deleted(state: &AppState, workspace_id: &str, huuk_id: &str) {
-    let (settings, credential, archived) = {
-        let mut store = state.write().await;
-        let Some(workspace) = store.workspace(workspace_id) else {
-            return;
-        };
-        if workspace.pugu_workspace_id.is_empty() {
-            return;
-        }
-        let Ok(credential) = store.platform_token(workspace_id, "pugu").ok_or(()) else {
-            return;
-        };
-        let mut row = match build_row(&store, workspace_id, huuk_id) {
-            Some(row) => row,
-            None => return,
-        };
-        row["status"] = Value::String("Archived".to_string());
-        (store.pugu.clone(), credential, row)
-    };
-    if let Err(error) = settings
-        .upsert_calendar_rows_as(json!([archived]), &credential)
-        .await
-    {
-        tracing::warn!(%error, "pugu archive upsert failed after Huuk delete");
-    }
-    let mut store = state.write().await;
-    store.pugu_rows.remove(&row_key(workspace_id, huuk_id));
-}
-
 /// Builds the `Archived` row for an item that is about to be deleted locally.
 /// Call this *before* removing the item; pass the result to [`archive_row`]
 /// after the write lock is released.
@@ -336,7 +307,7 @@ pub fn archived_row_for(
 pub async fn archive_row(state: &AppState, workspace_id: &str, huuk_id: &str, row: Value) {
     let (settings, credential) = {
         let mut store = state.write().await;
-        let Ok(credential) = store.platform_token(workspace_id, "pugu") else {
+        let Some(credential) = store.platform_token(workspace_id, "pugu") else {
             return;
         };
         (store.pugu.clone(), credential)
@@ -357,11 +328,13 @@ pub async fn archive_row(state: &AppState, workspace_id: &str, huuk_id: &str, ro
 pub async fn pull_workspace(state: &AppState, workspace_id: &str) -> Result<usize, String> {
     let (settings, credential, since) = {
         let mut store = state.write().await;
-        let workspace = store
-            .workspace(workspace_id)
-            .ok_or_else(|| "workspace not found".to_string())?;
-        if workspace.pugu_workspace_id.is_empty() {
-            return Ok(0);
+        {
+            let workspace = store
+                .workspace(workspace_id)
+                .ok_or_else(|| "workspace not found".to_string())?;
+            if workspace.pugu_workspace_id.is_empty() {
+                return Ok(0);
+            }
         }
         let credential = store
             .platform_token(workspace_id, "pugu")
@@ -386,13 +359,7 @@ pub async fn pull_workspace(state: &AppState, workspace_id: &str) -> Result<usiz
             };
             if huuk_id.starts_with("post:") {
                 let id = huuk_id.trim_start_matches("post:");
-                let Some(workspace) = store.workspace(workspace_id) else {
-                    break;
-                };
-                if workspace
-                    .posts
-                    .iter()
-                    .find(|post| post.id == id)
+                if scoped_post(&store, workspace_id, id)
                     .is_some_and(|post| post.locked_by.is_some())
                 {
                     continue;
@@ -413,7 +380,7 @@ pub async fn pull_workspace(state: &AppState, workspace_id: &str) -> Result<usiz
             let pugu_changed = pugu_hash != stored_hash;
             let huuk_changed = huuk_hash != stored_hash;
             match (pugu_changed, huuk_changed, huuk_row.is_some()) {
-                (false, false, _) | (false, true, _) => {
+                (false, _, _) => {
                     // Nothing new from Pugu (Huuk-only edits flush on push).
                     if huuk_changed {
                         mark_dirty(&mut store, workspace_id, huuk_id);
@@ -441,7 +408,6 @@ pub async fn pull_workspace(state: &AppState, workspace_id: &str) -> Result<usiz
                     entry.status = RowSyncStatus::Conflict;
                     entry.updated_at = now_iso();
                 }
-                (false, _, false) => {}
             }
         }
         let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
@@ -478,10 +444,10 @@ fn apply_pugu_row(
     };
     let applied_hash = hash_value(&comparable_part(row));
     if let Some(id) = huuk_id.strip_prefix("post:") {
-        let Some(workspace) = store.workspace_mut(workspace_id) else {
+        if crate::store::Store::scoped_workspace(&store.post_workspace, id) != workspace_id {
             return false;
-        };
-        let Some(post) = workspace.posts.iter_mut().find(|post| post.id == id) else {
+        }
+        let Some(post) = store.posts.iter_mut().find(|post| post.id == id) else {
             return false;
         };
         if post.locked_by.is_some() {
@@ -598,7 +564,7 @@ pub fn spawn_pugu_sync_loop(state: AppState) -> tokio::task::JoinHandle<()> {
 /// active workspace (Synced / Pending / Conflict badges + retry list).
 pub async fn sync_state(
     State(s): State<AppState>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
 ) -> Result<axum::Json<serde_json::Value>, ApiError> {
     let store = s.read().await;
     let ws_id = crate::handlers::active_workspace_id(&store, &headers)?;
@@ -616,7 +582,7 @@ pub struct RetryBody {
 /// it immediately instead of waiting for the background loop.
 pub async fn retry_sync(
     State(s): State<AppState>,
-    headers: axum::http::HeaderMap,
+    headers: HeaderMap,
     axum::Json(body): axum::Json<RetryBody>,
 ) -> Result<axum::Json<serde_json::Value>, ApiError> {
     let ws_id = {
@@ -631,7 +597,7 @@ pub async fn retry_sync(
     };
     push_row(&s, &ws_id, body.huuk_id.trim())
         .await
-        .map_err(ApiError::bad_request)?;
+        .map_err(|error| ApiError::bad_request(&error))?;
     Ok(axum::Json(json!({ "ok": true })))
 }
 
@@ -646,4 +612,377 @@ pub fn sync_state_for(store: &crate::store::Store, workspace_id: &str) -> Vec<Pu
         .collect();
     rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Post;
+    use std::collections::HashMap;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicU32, Ordering},
+        Arc, Mutex,
+    };
+
+    #[derive(Clone, Default)]
+    struct Fake {
+        upserts: Arc<Mutex<HashMap<String, Value>>>,
+        upsert_calls: Arc<AtomicU32>,
+        rows: Arc<Mutex<Vec<Value>>>,
+        fail_next: Arc<AtomicBool>,
+    }
+
+    async fn fake_pugu(fake: Fake) -> String {
+        use axum::{
+            response::IntoResponse,
+            routing::{get, post},
+            Json,
+        };
+        let app = axum::Router::new()
+            .route(
+                "/api/integrations/huuk/calendar",
+                get({
+                    let fake = fake.clone();
+                    move || {
+                        let fake = fake.clone();
+                        async move {
+                            if fake.fail_next.load(Ordering::SeqCst) {
+                                return (
+                                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                                    Json(json!({ "error": { "message": "pugu is down" } })),
+                                )
+                                    .into_response();
+                            }
+                            let rows = fake.rows.lock().unwrap().clone();
+                            (axum::http::StatusCode::OK, Json(json!({ "rows": rows })))
+                                .into_response()
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/integrations/huuk/calendar/upsert",
+                post({
+                    let fake = fake.clone();
+                    move |Json(body): Json<Value>| {
+                        let fake = fake.clone();
+                        async move {
+                            fake.upsert_calls.fetch_add(1, Ordering::SeqCst);
+                            if fake.fail_next.load(Ordering::SeqCst) {
+                                return (
+                                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                                    Json(json!({ "error": { "message": "pugu is down" } })),
+                                )
+                                    .into_response();
+                            }
+                            for row in body
+                                .get("rows")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default()
+                            {
+                                if let Some(id) = row.get("huukId").and_then(Value::as_str) {
+                                    fake.upserts.lock().unwrap().insert(id.to_string(), row);
+                                }
+                            }
+                            (axum::http::StatusCode::OK, Json(json!({ "ok": true })))
+                                .into_response()
+                        }
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("fake pugu listener");
+        let address = listener.local_addr().expect("fake pugu address");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://{address}")
+    }
+
+    /// Linked workspace without touching process env (tests in one binary
+    /// share env, so env-based config would race across parallel tests).
+    async fn linked_state(base: &str) -> (AppState, String) {
+        let state: AppState =
+            std::sync::Arc::new(tokio::sync::RwLock::new(crate::store::Store::seed()));
+        let ws = crate::store::DEFAULT_WORKSPACE_ID.to_string();
+        {
+            let mut store = state.write().await;
+            store.pugu = crate::pugu::PuguSettings::for_tests(
+                base,
+                Some("test-token"),
+                std::time::Duration::from_secs(5),
+            );
+            if let Some(workspace) = store.workspaces.iter_mut().find(|w| w.id == ws) {
+                workspace.pugu_workspace_id = "7".into();
+            }
+            store.set_platform_token(&ws, "pugu", "test-token");
+        }
+        (state, ws)
+    }
+
+    fn seed_post(store: &mut crate::store::Store, ws: &str, id: &str) {
+        store.posts.push(Post {
+            id: id.into(),
+            month: 11,
+            year: 2026,
+            topic: "Launch".into(),
+            pillar: "Calm".into(),
+            format: "article".into(),
+            goal: "reach".into(),
+            date: Some("2026-11-20".into()),
+            time: "09:00".into(),
+            status: "Draft".into(),
+            hook: "Hook".into(),
+            caption: "Caption".into(),
+            cta: "go".into(),
+            hashtag_group: String::new(),
+            hashtags: vec!["launch".into()],
+            image_url: String::new(),
+            note: String::new(),
+            done: false,
+            platforms: vec!["tiktok".into()],
+            locked_by: None,
+            locked_by_key: None,
+        });
+        store.post_workspace.insert(id.into(), ws.into());
+    }
+
+    #[tokio::test]
+    async fn push_is_idempotent_per_huuk_id() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-x1");
+        }
+        push_row(&state, &ws, "post:p-x1").await.expect("push");
+        push_row(&state, &ws, "post:p-x1").await.expect("re-push");
+        let upserts = fake.upserts.lock().unwrap().clone();
+        assert_eq!(upserts.len(), 1, "same huukId upserts, never duplicates");
+        let row = &upserts["post:p-x1"];
+        assert_eq!(row.get("title").and_then(Value::as_str), Some("Launch"));
+        assert_eq!(
+            row.get("huukWorkspaceId").and_then(Value::as_str),
+            Some(ws.as_str())
+        );
+        assert_eq!(fake.upsert_calls.load(Ordering::SeqCst), 2);
+        let store = state.read().await;
+        let entry = store
+            .pugu_rows
+            .get(&row_key(&ws, "post:p-x1"))
+            .expect("row state");
+        assert_eq!(entry.status, RowSyncStatus::Synced);
+    }
+
+    #[tokio::test]
+    async fn pull_applies_pugu_only_edits() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-x1");
+        }
+        push_row(&state, &ws, "post:p-x1").await.expect("push");
+        fake.rows.lock().unwrap().push(serde_json::json!({
+            "huukId": "post:p-x1",
+            "title": "Launch",
+            "pillar": "Calm",
+            "format": "article",
+            "goal": "reach",
+            "date": "2026-11-20",
+            "time": "10:00",
+            "status": "Scheduled",
+            "hook": "Hook",
+            "caption": "Edited in Pugu",
+            "cta": "go",
+            "hashtags": ["launch"],
+            "platforms": ["tiktok"],
+        }));
+        let applied = pull_workspace(&state, &ws).await.expect("pull");
+        assert_eq!(applied, 1);
+        let store = state.read().await;
+        let post = store.posts.iter().find(|p| p.id == "p-x1").expect("post");
+        assert_eq!(post.caption, "Edited in Pugu");
+        assert_eq!(post.time, "10:00");
+        assert_eq!(post.status, "Scheduled");
+        // Huuk-authoritative fields are untouched by the pull.
+        assert_eq!(post.topic, "Launch");
+    }
+
+    #[tokio::test]
+    async fn both_sides_edited_becomes_conflict_without_overwrite() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-x1");
+        }
+        push_row(&state, &ws, "post:p-x1").await.expect("push");
+        {
+            let mut store = state.write().await;
+            let post = store
+                .posts
+                .iter_mut()
+                .find(|p| p.id == "p-x1")
+                .expect("post");
+            post.caption = "Edited in Huuk".into();
+        }
+        fake.rows.lock().unwrap().push(serde_json::json!({
+            "huukId": "post:p-x1",
+            "title": "Launch",
+            "pillar": "Calm",
+            "format": "article",
+            "goal": "reach",
+            "date": "2026-11-20",
+            "time": "09:00",
+            "status": "Draft",
+            "hook": "Hook",
+            "caption": "Edited in Pugu instead",
+            "cta": "go",
+            "hashtags": ["launch"],
+            "platforms": ["tiktok"],
+        }));
+        pull_workspace(&state, &ws).await.expect("pull");
+        let store = state.read().await;
+        let entry = store
+            .pugu_rows
+            .get(&row_key(&ws, "post:p-x1"))
+            .expect("row state");
+        assert_eq!(entry.status, RowSyncStatus::Conflict);
+        let post = store.posts.iter().find(|p| p.id == "p-x1").expect("post");
+        assert_eq!(
+            post.caption, "Edited in Huuk",
+            "Huuk value is never overwritten"
+        );
+    }
+
+    #[tokio::test]
+    async fn locked_posts_are_never_touched() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-x1");
+            store
+                .posts
+                .iter_mut()
+                .find(|p| p.id == "p-x1")
+                .unwrap()
+                .locked_by = Some("Owner".into());
+        }
+        {
+            let mut store = state.write().await;
+            mark_dirty(&mut store, &ws, "post:p-x1");
+        }
+        push_row(&state, &ws, "post:p-x1")
+            .await
+            .expect("push skips locked");
+        assert_eq!(fake.upsert_calls.load(Ordering::SeqCst), 0);
+        fake.rows.lock().unwrap().push(serde_json::json!({
+            "huukId": "post:p-x1",
+            "title": "Launch",
+            "pillar": "Calm",
+            "format": "article",
+            "goal": "reach",
+            "date": "2026-11-20",
+            "time": "09:00",
+            "status": "Draft",
+            "hook": "Hook",
+            "caption": "Edited in Pugu",
+            "cta": "go",
+            "hashtags": ["launch"],
+            "platforms": ["tiktok"],
+        }));
+        pull_workspace(&state, &ws).await.expect("pull");
+        let store = state.read().await;
+        let post = store.posts.iter().find(|p| p.id == "p-x1").expect("post");
+        assert_eq!(
+            post.caption, "Caption",
+            "locked posts are never overwritten"
+        );
+    }
+
+    #[tokio::test]
+    async fn deleted_content_archives_the_pugu_row() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        let huuk_id = "content:c-1".to_string();
+        let row = {
+            let mut store = state.write().await;
+            store.content.push(crate::model::Content {
+                id: "c-1".into(),
+                title: "Clip".into(),
+                slug: "clip".into(),
+                kind: "article".into(),
+                status: "published".into(),
+                body: String::new(),
+                excerpt: "Excerpt".into(),
+                hero_image_url: String::new(),
+                tags: vec![],
+                seo_title: String::new(),
+                seo_description: String::new(),
+                author: "op".into(),
+                created_at: String::new(),
+                updated_at: String::new(),
+                published_at: None,
+                scheduled_for: None,
+                version: 1,
+                revisions: vec![],
+            });
+            store.content_workspace.insert("c-1".into(), ws.clone());
+            archived_row_for(&store, &ws, &huuk_id).expect("archived row")
+        };
+        archive_row(&state, &ws, &huuk_id, row).await;
+        let upserts = fake.upserts.lock().unwrap();
+        let archived = upserts.get(&huuk_id).expect("archived row");
+        assert_eq!(
+            archived.get("status").and_then(Value::as_str),
+            Some("Archived")
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_push_stays_pending_with_error_then_recovers() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-x1");
+            mark_dirty(&mut store, &ws, "post:p-x1");
+        }
+        fake.fail_next.store(true, Ordering::SeqCst);
+        let error = push_row(&state, &ws, "post:p-x1")
+            .await
+            .expect_err("5xx must fail the push");
+        assert!(!error.is_empty());
+        {
+            let store = state.read().await;
+            let entry = store
+                .pugu_rows
+                .get(&row_key(&ws, "post:p-x1"))
+                .expect("row state");
+            assert_eq!(entry.status, RowSyncStatus::Pending);
+            assert!(entry.last_error.is_some());
+        }
+        // Retry after recovery succeeds.
+        fake.fail_next.store(false, Ordering::SeqCst);
+        push_row(&state, &ws, "post:p-x1")
+            .await
+            .expect("retry succeeds");
+        let store = state.read().await;
+        let entry = store
+            .pugu_rows
+            .get(&row_key(&ws, "post:p-x1"))
+            .expect("row state");
+        assert_eq!(entry.status, RowSyncStatus::Synced);
+        assert!(entry.last_error.is_none());
+    }
 }
