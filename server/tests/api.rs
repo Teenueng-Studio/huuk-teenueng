@@ -4173,13 +4173,16 @@ async fn create_content(
 async fn content_studio_lifecycle() {
     let app = app(new_state());
 
-    // seeded rows: 3 summaries, sorted by updatedAt desc
+    // seeded rows: 6 summaries, sorted by updatedAt desc
     let listed = body_json(get(app.clone(), "/api/content").await).await;
     let rows = listed.as_array().unwrap();
-    assert_eq!(rows.len(), 3);
+    assert_eq!(rows.len(), 6);
     assert!(rows
         .iter()
         .any(|c| c["slug"] == "why-slow-mornings-changed-our-year" && c["status"] == "published"));
+    assert!(rows.iter().any(|c| c["slug"] == "about-teenueng"));
+    assert!(rows.iter().any(|c| c["slug"] == "setup-huuk-pugu"));
+    assert!(rows.iter().any(|c| c["slug"] == "huuk-pugu-workflow"));
 
     // full item strips revision bodies
     let welcome = body_json(get(app.clone(), "/api/content/c-welcome").await).await;
