@@ -6,4 +6,14 @@ import type { ContentRevision } from "./ContentRevision";
  * `version` implements optimistic concurrency: PATCH/publish requests send the
  * version they last read and get a 409 when someone else saved in between.
  */
-export type Content = { id: string; title: string; slug: string; kind: string; status: string; body: string; excerpt: string; heroImageUrl: string; puguEntryIds: Array<string>; puguEntryTitles: Array<string>; tags: Array<string>; seoTitle: string; seoDescription: string; author: string; createdAt: string; updatedAt: string; publishedAt: string | null; publishedUrl: string | null; scheduledFor: string | null; version: number; revisions: Array<ContentRevision>; };
+export type Content = { id: string, title: string, slug: string, kind: string, status: string, body: string, excerpt: string, heroImageUrl: string, 
+/**
+ * Pugu Brand Brain entry references attached in the Studio picker
+ * (parallel id/title lists; titles render the chips without a lookup).
+ */
+puguEntryIds: Array<string>, puguEntryTitles: Array<string>, tags: Array<string>, seoTitle: string, seoDescription: string, author: string, createdAt: string, updatedAt: string, publishedAt: string | null, scheduledFor: string | null, 
+/**
+ * Permalink returned by the provider on social publish (used for the
+ * Pugu write-back; set server-side, never through PATCH).
+ */
+publishedUrl: string | null, version: number, revisions: Array<ContentRevision>, };
