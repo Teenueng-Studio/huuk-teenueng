@@ -11,7 +11,7 @@ import type {
 import type { BrandImageKind } from '@/core/images'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthStatus, OauthStart, OauthPending, AccountInfo,
-  PuguLinkStatus, BrandBrainView, PuguSyncState,
+  PuguLinkStatus, BrandBrainView, PuguSyncState, ComposioToolkit,
   ContentDraft, ContentPatchInput, CreatedAccount,
   ReviewCommentInput, ReviewDecisionInput, ReviewLinkCreateOptions,
   SocialPublishInput,
@@ -466,6 +466,12 @@ export const applyBrandBrain = (input: {
 }): Promise<{ ok: boolean; voice?: string | null; audience?: string | null }> =>
   send('/api/integrations/pugu/brand-brain/apply', 'POST', input)
 
+export const listComposioToolkits = (): Promise<ComposioToolkit[]> =>
+  req<{ toolkits: ComposioToolkit[] }>('/api/composio/toolkits').then((d) => d.toolkits)
+
+export const connectComposioToolkit = (toolkit: string): Promise<OauthStart> =>
+  send(`/api/composio/${encodeURIComponent(toolkit)}/connect`, 'POST', {})
+
 export const createAccount = (v: {
   name: string
   username?: string
@@ -592,6 +598,7 @@ const _api: Api = {
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
   getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain,
   getPuguSyncState, retryPuguSync,
+  listComposioToolkits, connectComposioToolkit,
   listWorkspaces, createWorkspace, renameWorkspace, deleteWorkspace,
   listWorkspaceMembers, addWorkspaceMember, removeWorkspaceMember,
   createAccount,

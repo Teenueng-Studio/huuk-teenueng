@@ -14,7 +14,7 @@ import type {
 import { PERMISSIONS, type Permission } from '@/core/domain'
 import type {
   Api, OptionList, AuthResult, ImportResult, OauthMode, OauthStatus, OauthStart, OauthPending, AccountInfo,
-  PuguLinkStatus, BrandBrainView, PuguSyncState,
+  PuguLinkStatus, BrandBrainView, PuguSyncState, ComposioToolkit,
   ContentDraft, ContentPatchInput, CreatedAccount,
   PublicReview, ReviewComment, ReviewCommentInput, ReviewCommentResult, ReviewDecision,
   ReviewDecisionInput, ReviewDecisionResult, ReviewLinkCreateOptions, ReviewLinkCreated, ReviewLinkSummary,
@@ -1478,6 +1478,43 @@ export async function applyBrandBrain(input: {
     audience: audience ? audience.description || audience.title : null,
   }
 }
+const MOCK_TOOLKITS = [
+  {
+    slug: 'facebook',
+    name: 'Facebook Page',
+    description: 'Mock: Facebook Pages via Composio.',
+    toolsCount: 5,
+    authSchemes: ['OAUTH2'],
+    managed: true,
+    hasAuthConfig: true,
+  },
+  {
+    slug: 'tiktok',
+    name: 'TikTok',
+    description: 'Mock: needs a TikTok Auth Config on the real server.',
+    toolsCount: 3,
+    authSchemes: ['OAUTH2'],
+    managed: false,
+    hasAuthConfig: false,
+  },
+]
+
+export async function listComposioToolkits(): Promise<ComposioToolkit[]> {
+  await wait(40)
+  return clone(MOCK_TOOLKITS)
+}
+
+export async function connectComposioToolkit(toolkit: string): Promise<OauthStart> {
+  await wait(40)
+  requirePerm('platforms.manage')
+  if (!MOCK_TOOLKITS.some((t) => t.slug === toolkit && (t.managed || t.hasAuthConfig))) {
+    throw new Error(
+      `${toolkit} is not connected yet: mock mode has no ${toolkit} Auth Config. ` +
+        'On the real server this creates a one-time Composio Auth Config first.',
+    )
+  }
+  return { mode: 'mock' }
+}
 
 export async function syncPlatform(id: PlatformId): Promise<PlatformConnection> {
   requirePerm('platforms.manage')
@@ -2145,6 +2182,7 @@ const _api: Api = {
   oauthStatus, startOauth, oauthPending, chooseOAuthPage, connectPlatform, disconnectPlatform, syncPlatform,
   getPuguLinkStatus, linkPugu, unlinkPugu, getBrandBrain, applyBrandBrain,
   getPuguSyncState, retryPuguSync,
+  listComposioToolkits, connectComposioToolkit,
   createAccount,
   listContent, getContent, createContent, updateContent, publishContent, unpublishContent,
   scheduleContent, deleteContent, duplicateContent, listContentRevisions, getContentRevision,

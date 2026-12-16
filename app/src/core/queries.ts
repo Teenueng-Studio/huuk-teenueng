@@ -574,6 +574,19 @@ export function useApplyBrandBrain() {
   })
 }
 
+/** Dynamic Composio connector catalog — new toolkits appear without a frontend deploy. */
+export function useComposioToolkits() {
+  return useQuery({ queryKey: [...qk.platforms, 'composio-toolkits'], queryFn: api.listComposioToolkits })
+}
+
+export function useConnectComposioToolkit() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: api.connectComposioToolkit,
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.platforms }),
+  })
+}
+
 export function useSyncPlatform() {
   const qc = useQueryClient()
   return useMutation({
