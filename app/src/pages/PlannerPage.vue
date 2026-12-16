@@ -209,7 +209,7 @@ const pillarOptions = computed(() => {
   const options = [...(setup.value?.pillars ?? [])]
   const seen = new Set(options)
   // Pugu pillars appear as suggestions alongside local ones.
-  for (const pillar of brain.value?.pillars ?? []) {
+  for (const pillar of brain.data.value?.pillars ?? []) {
     const title = pillar.title || pillar.message
     if (title && !seen.has(title)) {
       seen.add(title)

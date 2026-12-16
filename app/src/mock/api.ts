@@ -1428,7 +1428,7 @@ const mockBrain: BrandBrainView = {
   stale: false,
 }
 
-export async function getBrandBrain(): Promise<BrandBrainView> {
+export async function getBrandBrain(_refresh = false): Promise<BrandBrainView> {
   await wait(40)
   if (!mockPugu.linked) throw new Error('link a Pugu workspace first (Settings → Integrations)')
   return clone(mockBrain)

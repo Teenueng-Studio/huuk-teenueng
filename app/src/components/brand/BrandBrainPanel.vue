@@ -43,7 +43,7 @@ async function onApply(kind: 'voice' | 'audience', item: BrainVoice | BrainAudie
 }
 
 function openInPugu(entryType: string, entryId: string): void {
-  const ws = link.value?.puguWorkspaceId
+  const ws = link.data.value?.puguWorkspaceId
   const base = 'https://pugu.teenueng.com'
   const url = ws
     ? `${base}/entries?type=${encodeURIComponent(entryType)}&workspace=${encodeURIComponent(ws)}&entry=${encodeURIComponent(entryId)}`
@@ -51,10 +51,10 @@ function openInPugu(entryType: string, entryId: string): void {
   window.open(url, '_blank', 'noopener')
 }
 
-const voices = computed(() => section<BrainVoice>(brain.value?.voices))
-const audiences = computed(() => section<BrainAudience>(brain.value?.audiences))
-const products = computed(() => section<BrainProduct>(brain.value?.products))
-const pillars = computed(() => section<BrainPillar>(brain.value?.pillars))
+const voices = computed(() => section<BrainVoice>(brain.data.value?.voices))
+const audiences = computed(() => section<BrainAudience>(brain.data.value?.audiences))
+const products = computed(() => section<BrainProduct>(brain.data.value?.products))
+const pillars = computed(() => section<BrainPillar>(brain.data.value?.pillars))
 </script>
 
 <template>
@@ -62,9 +62,9 @@ const pillars = computed(() => section<BrainPillar>(brain.value?.pillars))
     <div class="brand-brain-head">
       <h3>{{ t('pugu.brainTitle') }}</h3>
       <div class="brand-brain-actions">
-        <span v-if="brain.value?.updatedAt" class="muted text-xs">
-          {{ t('pugu.lastSync') }}: {{ brain.value.updatedAt }}
-          <template v-if="brain.value?.stale">· {{ t('pugu.stale') }}</template>
+        <span v-if="brain.data.value?.updatedAt" class="muted text-xs">
+          {{ t('pugu.lastSync') }}: {{ brain.data.value.updatedAt }}
+          <template v-if="brain.data.value?.stale">· {{ t('pugu.stale') }}</template>
         </span>
         <button type="button" class="btn w-auto" :disabled="refresh.isPending.value" @click="onRefresh">
           {{ t('pugu.refresh') }}
@@ -74,10 +74,10 @@ const pillars = computed(() => section<BrainPillar>(brain.value?.pillars))
 
     <p v-if="error" class="autherr text-xs text-danger" role="alert">{{ error }}</p>
     <p v-if="applied" class="text-xs text-success" role="status">{{ applied }}</p>
-    <p v-if="brain.value?.stale" class="text-xs text-warning" role="status">{{ t('pugu.staleHint') }}</p>
+    <p v-if="brain.data.value?.stale" class="text-xs text-warning" role="status">{{ t('pugu.staleHint') }}</p>
 
     <div v-if="brain.isPending.value" class="muted text-xs">{{ t('common.loading') }}</div>
-    <div v-else-if="brain.value" class="brand-brain-grid">
+    <div v-else-if="brain.data.value" class="brand-brain-grid">
       <div class="brand-brain-section">
         <h4>{{ t('pugu.voices') }} ({{ voices.length }})</h4>
         <ul>

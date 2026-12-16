@@ -345,6 +345,9 @@ export interface Api {
   getPuguLinkStatus(): Promise<PuguLinkStatus>
   linkPugu(): Promise<{ url: string }>
   unlinkPugu(): Promise<{ ok: boolean }>
+  /** Brand Brain sync (#45). */
+  getBrandBrain(refresh?: boolean): Promise<BrandBrainView>
+  applyBrandBrain(input: { voiceId?: string; audienceId?: string }): Promise<{ ok: boolean; voice?: string | null; audience?: string | null }>
 
   createAccount(v: { name: string; username?: string; email: string; role: string; password?: string }): Promise<CreatedAccount>
 
