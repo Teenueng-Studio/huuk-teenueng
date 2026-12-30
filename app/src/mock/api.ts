@@ -18,7 +18,7 @@ import type {
   ContentDraft, ContentPatchInput, CreatedAccount,
   PublicReview, ReviewComment, ReviewCommentInput, ReviewCommentResult, ReviewDecision,
   ReviewDecisionInput, ReviewDecisionResult, ReviewLinkCreateOptions, ReviewLinkCreated, ReviewLinkSummary,
-  SocialPublishInput, SocialPublishResult,
+  SocialPublishInput, SocialPublishResult, TikTokCreatorInfo,
 } from '@/api/contract'
 import { validProfileHandle } from '@/core/platforms'
 import {
@@ -2098,6 +2098,24 @@ export async function submitReviewDecision(
   }
 }
 
+export async function getTikTokCreatorInfo(): Promise<TikTokCreatorInfo> {
+  requirePerm('content.publish')
+  await wait(80)
+  const tiktok = connections.find((x) => x.id === 'tiktok')
+  if (!tiktok || tiktok.status !== 'connected') {
+    throw new Error('connect a TikTok account with Composio before publishing')
+  }
+  return {
+    creatorNickname: tiktok.handle || 'Studio',
+    creatorAvatarUrl: '',
+    privacyLevelOptions: ['SELF_ONLY', 'MUTUAL_FOLLOW_FRIENDS', 'PUBLIC_TO_EVERYONE'],
+    commentDisabled: false,
+    duetDisabled: false,
+    stitchDisabled: false,
+    maxVideoPostDurationSec: 180,
+  }
+}
+
 export async function publishContentSocial(
   id: string,
   input: SocialPublishInput,
@@ -2173,6 +2191,9 @@ export async function publishContentSocial(
       throw new Error('tiktok publishing needs a public video URL on this content')
     }
     if (message.length > 2200) throw new Error('tiktok caption is too long (max 2200 characters)')
+    if (!input.inbox && !input.privacyLevel?.trim()) {
+      throw new Error('choose a TikTok privacy level before publishing — it is never defaulted')
+    }
     const publishId = `pub-${Date.now()}`
     return {
       platform: 'tiktok',
@@ -2264,7 +2285,7 @@ const _api: Api = {
   createAccount,
   listContent, getContent, createContent, updateContent, publishContent, unpublishContent,
   scheduleContent, deleteContent, duplicateContent, listContentRevisions, getContentRevision,
-  restoreContentRevision, listPublicContent, getPublicContent, publishContentSocial,
+  restoreContentRevision, listPublicContent, getPublicContent, publishContentSocial, getTikTokCreatorInfo,
   createReviewLink, listReviewLinks, revokeReviewLink, getPublicReview, addReviewComment, submitReviewDecision,
 }
 export const mockApi: Api = _api

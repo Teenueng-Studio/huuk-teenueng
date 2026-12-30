@@ -307,6 +307,10 @@ pub fn app_with_static(state: AppState, static_dir: Option<PathBuf>) -> Router {
             "/api/content/{id}/social-publish",
             post(handlers::publish_content_social),
         )
+        .route(
+            "/api/platforms/tiktok/creator-info",
+            get(handlers::tiktok_creator_info),
+        )
         .route("/api/review-links/{id}", delete(review::revoke_review_link))
         .route("/api/public/reviews", get(review::get_public_review))
         .route(

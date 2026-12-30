@@ -254,7 +254,11 @@ pub async fn get_brand_brain(
 ) -> Result<axum::Json<Value>, ApiError> {
     let (settings, ws_id, pugu_ws, credential) = {
         let mut store = s.write().await;
-        crate::handlers::require_perm(&mut store, &headers, "platforms.manage")?;
+        // Any signed-in workspace member may read brand context; only owners
+        // link/apply. Isolation still comes from the active workspace header.
+        if store.setup.auth_required && !crate::handlers::has_read_access(&store, &headers) {
+            return Err(ApiError::unauthorized("sign in to read the Brand Brain"));
+        }
         let ws_id = crate::handlers::active_workspace_id(&store, &headers)?;
         let pugu_ws = {
             let workspace = store

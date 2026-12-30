@@ -52,6 +52,14 @@ test-server:
 test-app:
     cd app && bun run test
 
+# Local mock of the Pugu integration API (docs/PUGU_INTEGRATION.md)
+mock-pugu:
+    bun ops/scripts/mock-pugu.mjs
+
+# Local connect / sync / publish checks against a running stack
+e2e-local:
+    bash ops/scripts/e2e-connect-sync-publish.sh
+
 # Seed the 2-year demo workspace for thontrapoowadol@gmail.com
 seed-thont:
     bun ops/scripts/seed-thont.mjs seed --reset

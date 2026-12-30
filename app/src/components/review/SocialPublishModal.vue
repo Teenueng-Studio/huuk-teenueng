@@ -8,7 +8,7 @@ import api from '@/api'
 import { t } from '@/core/i18n'
 import { useLive, usePlatforms } from '@/core/queries'
 import Dialog from '@/components/overlays/Dialog.vue'
-import type { SocialPublishResult } from '@/api/contract'
+import type { SocialPublishResult, TikTokCreatorInfo } from '@/api/contract'
 
 type Destination = 'facebook' | 'instagram' | 'threads' | 'x' | 'tiktok'
 
@@ -43,6 +43,14 @@ const link = ref('')
 const busy = ref(false)
 const error = ref('')
 const result = ref<SocialPublishResult | null>(null)
+const creator = ref<TikTokCreatorInfo | null>(null)
+const privacyLevel = ref('')
+const allowComment = ref(false)
+const allowDuet = ref(false)
+const allowStitch = ref(false)
+const brandContent = ref(false)
+const brandOrganic = ref(false)
+const inbox = ref(false)
 
 function destinationNameFor(destination: Destination): string {
   if (destination === 'instagram') return t('social.instagram')
@@ -69,6 +77,23 @@ const hint = computed(() => {
   return t('social.publishHint')
 })
 
+const canSubmit = computed(() => {
+  if (busy.value || result.value || !message.value.trim() || !destinations.value.length) return false
+  if (platform.value === 'tiktok' && !inbox.value && !privacyLevel.value) return false
+  return true
+})
+
+async function loadCreator(): Promise<void> {
+  creator.value = null
+  privacyLevel.value = ''
+  if (platform.value !== 'tiktok') return
+  try {
+    creator.value = await api.getTikTokCreatorInfo()
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
 function reset(): void {
   const fallback = props.excerpt?.trim()
     ? `${props.title}\n\n${props.excerpt.trim()}`
@@ -81,6 +106,13 @@ function reset(): void {
   busy.value = false
   error.value = ''
   result.value = null
+  allowComment.value = false
+  allowDuet.value = false
+  allowStitch.value = false
+  brandContent.value = false
+  brandOrganic.value = false
+  inbox.value = false
+  void loadCreator()
 }
 
 watch(open, (isOpen) => {
@@ -91,8 +123,13 @@ watch(destinations, (list) => {
   if (!list.includes(platform.value)) platform.value = list[0] ?? 'facebook'
 })
 
+watch(platform, () => {
+  error.value = ''
+  void loadCreator()
+})
+
 async function publish(): Promise<void> {
-  if (busy.value || !destinationName.value) return
+  if (!canSubmit.value) return
   busy.value = true
   error.value = ''
   result.value = null
@@ -101,6 +138,17 @@ async function publish(): Promise<void> {
       platform: platform.value,
       message: message.value.trim() || undefined,
       link: link.value.trim() || undefined,
+      ...(platform.value === 'tiktok'
+        ? {
+            privacyLevel: inbox.value ? 'SELF_ONLY' : privacyLevel.value,
+            disableComment: !allowComment.value,
+            disableDuet: !allowDuet.value,
+            disableStitch: !allowStitch.value,
+            brandContentToggle: brandContent.value,
+            brandOrganicToggle: brandOrganic.value,
+            inbox: inbox.value,
+          }
+        : {}),
     })
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
@@ -131,6 +179,56 @@ async function publish(): Promise<void> {
       <p v-if="!destinations.length" class="m-0 text-sm text-danger" role="alert">
         {{ t('social.noDestination') }}
       </p>
+      <div v-if="platform === 'tiktok'" class="grid gap-2 border border-line rounded-card p-3" data-testid="tiktok-audit">
+        <div v-if="creator" class="flex items-center gap-2">
+          <img
+            v-if="creator.creatorAvatarUrl"
+            :src="creator.creatorAvatarUrl"
+            alt=""
+            class="h-8 w-8 rounded-full"
+          />
+          <strong class="text-sm">{{ creator.creatorNickname || t('social.tiktok') }}</strong>
+        </div>
+        <label class="grid gap-1 text-sm font-semibold" for="tiktok-privacy">
+          {{ t('social.tiktokPrivacy') }}
+        </label>
+        <select
+          id="tiktok-privacy"
+          v-model="privacyLevel"
+          class="field"
+          :disabled="busy || Boolean(result) || inbox"
+          data-testid="tiktok-privacy"
+        >
+          <option value="">{{ t('social.tiktokPrivacyPlaceholder') }}</option>
+          <option v-for="option in creator?.privacyLevelOptions ?? []" :key="option" :value="option">
+            {{ option }}
+          </option>
+        </select>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="allowComment" type="checkbox" :disabled="busy || Boolean(result)" data-testid="tiktok-comment" />
+          {{ t('social.tiktokAllowComment') }}
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="allowDuet" type="checkbox" :disabled="busy || Boolean(result)" data-testid="tiktok-duet" />
+          {{ t('social.tiktokAllowDuet') }}
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="allowStitch" type="checkbox" :disabled="busy || Boolean(result)" data-testid="tiktok-stitch" />
+          {{ t('social.tiktokAllowStitch') }}
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="brandOrganic" type="checkbox" :disabled="busy || Boolean(result)" />
+          {{ t('social.tiktokBrandOrganic') }}
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="brandContent" type="checkbox" :disabled="busy || Boolean(result)" />
+          {{ t('social.tiktokBrandContent') }}
+        </label>
+        <label class="flex items-center gap-2 text-sm">
+          <input v-model="inbox" type="checkbox" :disabled="busy || Boolean(result)" data-testid="tiktok-inbox" />
+          {{ t('social.tiktokInbox') }}
+        </label>
+      </div>
       <label class="grid gap-1 text-sm font-semibold" for="social-message">
         {{ t('social.message') }}
       </label>
@@ -165,7 +263,7 @@ async function publish(): Promise<void> {
         <button
           type="button"
           class="btn btn-primary w-auto"
-          :disabled="busy || Boolean(result) || !message.trim() || !destinations.length"
+          :disabled="!canSubmit"
           data-testid="social-publish"
           @click="publish"
         >{{ busy ? t('social.publishing') : t('social.publish') }}</button>

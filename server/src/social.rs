@@ -846,16 +846,76 @@ fn check_tiktok_video_url(url: &str) -> Result<String, String> {
     Ok(trimmed)
 }
 
-/// Picks a real privacy level from the creator's options. Unaudited apps only
-/// ever get `SELF_ONLY`, so guessing `PUBLIC_TO_EVERYONE` would fail.
-fn pick_tiktok_privacy(options: &[String]) -> String {
-    if options.iter().any(|option| option == "PUBLIC_TO_EVERYONE") {
-        return "PUBLIC_TO_EVERYONE".to_string();
+/// User choices required by TikTok's Content Sharing Guidelines. Privacy is
+/// never defaulted to public: the caller must pick a value from
+/// `privacy_level_options`. Interaction toggles stay off unless the user
+/// turns them on.
+#[derive(Debug, Clone, Default)]
+pub struct TikTokPublishOpts {
+    pub privacy_level: String,
+    pub disable_comment: bool,
+    pub disable_duet: bool,
+    pub disable_stitch: bool,
+    pub brand_content_toggle: bool,
+    pub brand_organic_toggle: bool,
+    /// When true, upload to the creator inbox (`TIKTOK_UPLOAD_VIDEO`) instead
+    /// of Direct Post. Useful until the app audit clears.
+    pub inbox: bool,
+}
+
+/// Reads creator nickname, avatar and allowed privacy levels. The publish UI
+/// must call this before Direct Post.
+pub async fn query_tiktok_creator_info(
+    composio: &crate::composio::ComposioSettings,
+    owner: &str,
+    connected_account_id: &str,
+) -> Result<Value, String> {
+    composio
+        .execute(
+            "TIKTOK_QUERY_CREATOR_INFO",
+            owner,
+            connected_account_id,
+            serde_json::json!({}),
+        )
+        .await
+}
+
+fn privacy_options(creator: &Value) -> Vec<String> {
+    crate::composio::find_array(creator, "privacy_level_options", 3)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Accepts the caller's privacy choice only when TikTok listed it. An empty
+/// choice is rejected so the UI cannot silently publish as public.
+fn resolve_tiktok_privacy(requested: &str, options: &[String]) -> Result<String, String> {
+    let requested = requested.trim();
+    if requested.is_empty() {
+        return Err(
+            "choose a TikTok privacy level before publishing — it is never defaulted".into(),
+        );
     }
-    options
-        .first()
-        .cloned()
-        .unwrap_or_else(|| "SELF_ONLY".to_string())
+    if options.is_empty() {
+        if requested == "SELF_ONLY" {
+            return Ok(requested.to_string());
+        }
+        return Err(
+            "TikTok did not return privacy options — reconnect TikTok and try again".into(),
+        );
+    }
+    if options.iter().any(|option| option == requested) {
+        Ok(requested.to_string())
+    } else {
+        Err(format!(
+            "privacy level {requested} is not allowed for this TikTok account"
+        ))
+    }
 }
 
 /// Publishes a video to TikTok through Composio (`TIKTOK_PUBLISH_VIDEO`,
@@ -867,6 +927,7 @@ pub async fn publish_tiktok_composio(
     connected_account_id: &str,
     video_url: &str,
     caption: &str,
+    opts: &TikTokPublishOpts,
 ) -> Result<SocialPublishResult, String> {
     let video_url = check_tiktok_video_url(video_url)?;
     let caption = caption.trim();
@@ -876,33 +937,32 @@ pub async fn publish_tiktok_composio(
         ));
     }
     // Read-before-post: the valid privacy levels are only discoverable here.
-    let creator = composio
-        .execute(
-            "TIKTOK_QUERY_CREATOR_INFO",
-            owner,
-            connected_account_id,
-            serde_json::json!({}),
-        )
-        .await?;
-    let options: Vec<String> = crate::composio::find_array(&creator, "privacy_level_options", 3)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let privacy_level = pick_tiktok_privacy(&options);
+    let creator = query_tiktok_creator_info(composio, owner, connected_account_id).await?;
+    let options = privacy_options(&creator);
+    let privacy_level = if opts.inbox {
+        "SELF_ONLY".to_string()
+    } else {
+        resolve_tiktok_privacy(&opts.privacy_level, &options)?
+    };
+    let tool = if opts.inbox {
+        "TIKTOK_UPLOAD_VIDEO"
+    } else {
+        "TIKTOK_PUBLISH_VIDEO"
+    };
     let published = composio
         .execute(
-            "TIKTOK_PUBLISH_VIDEO",
+            tool,
             owner,
             connected_account_id,
             serde_json::json!({
                 "video_url": video_url,
                 "caption": caption,
                 "privacy_level": privacy_level,
+                "disable_comment": opts.disable_comment,
+                "disable_duet": opts.disable_duet,
+                "disable_stitch": opts.disable_stitch,
+                "brand_content_toggle": opts.brand_content_toggle,
+                "brand_organic_toggle": opts.brand_organic_toggle,
             }),
         )
         .await?;
@@ -980,6 +1040,17 @@ mod tests {
     }
 
     #[test]
+    fn tiktok_privacy_is_never_defaulted_to_public() {
+        let options = vec!["SELF_ONLY".into(), "PUBLIC_TO_EVERYONE".into()];
+        assert!(resolve_tiktok_privacy("", &options).is_err());
+        assert_eq!(
+            resolve_tiktok_privacy("SELF_ONLY", &options).unwrap(),
+            "SELF_ONLY"
+        );
+        assert!(resolve_tiktok_privacy("PUBLIC_TO_EVERYONE", &["SELF_ONLY".into()]).is_err());
+    }
+
+    #[test]
     fn tiktok_video_url_must_be_public_https() {
         assert!(check_tiktok_video_url("").is_err());
         assert!(check_tiktok_video_url("http://example.com/v.mp4").is_err());
@@ -990,15 +1061,5 @@ mod tests {
         assert!(
             check_tiktok_video_url(&format!("https://example.com/{}", "v".repeat(2000))).is_err()
         );
-    }
-
-    #[test]
-    fn tiktok_privacy_prefers_public_but_never_guesses() {
-        assert_eq!(
-            pick_tiktok_privacy(&["SELF_ONLY".into(), "PUBLIC_TO_EVERYONE".into()]),
-            "PUBLIC_TO_EVERYONE"
-        );
-        assert_eq!(pick_tiktok_privacy(&["SELF_ONLY".into()]), "SELF_ONLY");
-        assert_eq!(pick_tiktok_privacy(&[]), "SELF_ONLY");
     }
 }

@@ -27,7 +27,13 @@ pub(super) async fn fetch_account_ads(
     let campaigns = fetch_campaigns(oauth, token, base, act).await?;
     let adsets = fetch_adsets(oauth, token, base, act).await?;
     let ads = fetch_ads(oauth, token, base, act).await?;
-    let insights = fetch_insights(oauth, token, base, act, &campaigns).await?;
+    let insights = match fetch_insights(oauth, token, base, act, &campaigns).await {
+        Ok(insights) => insights,
+        Err(error) => {
+            tracing::warn!(account = %act, %error, "ads insights fetch failed; keeping structure");
+            Vec::new()
+        }
+    };
 
     Ok((campaigns, adsets, ads, insights))
 }

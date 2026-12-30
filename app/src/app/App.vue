@@ -81,9 +81,29 @@ const ready = computed(() => restored.value && !setupPending.value)
 // The planner is a signed-in product: every non-public route redirects to
 // /login until a session exists (the API still enforces its own auth).
 const showLogin = computed(() => ready.value && !isLoggedIn.value)
-const authError = computed(() => typeof route.query.auth_error === 'string' ? route.query.auth_error : '')
+function queryValue(name: string): string {
+  const fromRoute = route.query[name]
+  if (typeof fromRoute === 'string' && fromRoute) return fromRoute
+  if (typeof window === 'undefined') return ''
+  return new URLSearchParams(window.location.search).get(name) ?? ''
+}
+const authError = computed(() => queryValue('auth_error'))
+const AUTH_ERROR_COPY: Record<string, string> = {
+  teueneng_missing_state: 'auth.oidcMissingState',
+  teueneng_state_mismatch: 'auth.oidcStateMismatch',
+  teueneng_state_unknown: 'auth.oidcStateUnknown',
+  teueneng_state_expired: 'auth.oidcStateExpired',
+  teueneng_provider_denied: 'auth.oidcProviderDenied',
+  teueneng_missing_code: 'auth.oidcMissingCode',
+  teueneng_not_configured: 'auth.oidcNotConfigured',
+  teueneng_token_exchange: 'auth.oidcTokenExchange',
+  teueneng_userinfo: 'auth.oidcUserinfo',
+  teueneng_email_unverified: 'auth.oidcEmailUnverified',
+  teueneng_failed: 'auth.oidcFailed',
+}
+const authErrorMessage = computed(() => t(AUTH_ERROR_COPY[authError.value] ?? 'auth.oidcFailed'))
 watch(
-  () => showLogin.value && !route.meta.public && route.path !== '/login' && !authError.value,
+  () => showLogin.value && !route.meta.public && route.path !== '/login' && !authError.value && queryValue('local') !== '1',
   (shouldRedirect) => {
     if (!shouldRedirect) return
     // In production the product has no intermediate login screen: an
@@ -184,7 +204,7 @@ watch(
   <div v-if="showLogin && authError" class="min-h-screen grid place-items-center p-6 bg-wash">
     <div class="card p-6 max-w-sm w-full text-center grid gap-3">
       <p class="font-semibold text-ink m-0">Teenueng sign-in failed</p>
-      <p class="text-sm text-muted m-0">Please try again with your Teenueng/Google account.</p>
+      <p class="text-sm text-muted m-0">{{ authErrorMessage }}</p>
       <a class="btn btn-primary justify-self-center" href="/api/auth/oidc/start">Try again</a>
     </div>
   </div>

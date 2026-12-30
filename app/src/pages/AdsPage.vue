@@ -218,7 +218,7 @@ const boostForm = ref({
 })
 const boostPosts = computed(() => (live.value?.posts ?? []).filter((p) => p.platform === 'meta'))
 const OBJECTIVES = [
-  'OUTCOME_AWARENESS', 'OUTCOME_TRAFFIC', 'OUTCOME_ENGAGEMENT', 'OUTCOME_LEADS', 'OUTCOME_SALES',
+  'OUTCOME_AWARENESS', 'OUTCOME_TRAFFIC', 'OUTCOME_ENGAGEMENT',
 ]
 function openBoost(storyId = ''): void {
   clearMessages()
@@ -263,6 +263,7 @@ function submitBoost(): void {
       days: form.days,
       countries,
       storyId: form.storyId,
+      accountId: activeAccount.value?.id,
     })
     boostOpen.value = false
   }, t('ads.boostCreated'))
@@ -358,7 +359,7 @@ function submitCampaignCreate(): void {
         <span v-else-if="activeAccount" class="chip">
           {{ activeAccount.name }} · {{ activeAccount.currency }} · {{ activeAccount.timezone }}
         </span>
-        <button v-if="campaigns.length" class="btn ads-boost w-auto px-4" :disabled="!canWrite || !boostPosts.length"
+        <button class="btn ads-boost w-auto px-4" :disabled="!canWrite || !boostPosts.length"
           :title="canWrite ? '' : t('ads.manageNeeded')" @click="openBoost()">
           {{ t('ads.boost') }}
         </button>

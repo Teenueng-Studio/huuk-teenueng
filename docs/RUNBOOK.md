@@ -43,7 +43,8 @@ docker compose --env-file deploy/.env.vm \
    `huuk-postgres` healthy, `huuk-migrate` completed.
 2. `curl -fsS http://127.0.0.1:8787/api/health` — must return 200.
 3. Log in on the public URL, plan a month, build a post, publish once per
-   connected platform; check the post URL resolves.
+   connected platform; check the post URL resolves. The full connect / sync /
+   publish matrix lives in `docs/E2E_CONNECT_SYNC_PUBLISH.md`.
 4. `docker compose -f deploy/docker-compose.vm.yml logs --tail 50 app` — no
    startup warnings (missing `COMPOSIO_MCP_API_KEY`, `uak_` REST key, and
    `ADMIN_*`/demo-mode warnings are all fail-visible at boot).

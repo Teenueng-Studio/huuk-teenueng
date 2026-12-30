@@ -11,6 +11,8 @@ legacy direct Meta/Threads OAuth path still works.
 | Facebook Page | `facebook` | Text, link, or photo post using the content hero image |
 | Instagram | `instagram` | Single-image post using the content hero image |
 | Threads | `threads` | Text + optional link/image, 500-character limit |
+| X | `twitter` | Text, 280-character limit |
+| TikTok | `tiktok` | Public https video URL; privacy must be chosen; inbox fallback available |
 
 ## Requirements
 
@@ -40,9 +42,14 @@ POST /api/content/{id}/social-publish
 Content-Type: application/json
 
 {
-  "platform": "facebook" | "instagram" | "threads",
+  "platform": "facebook" | "instagram" | "threads" | "x" | "tiktok",
   "message": "Optional override; defaults to title + excerpt",
-  "link": "https://example.com/post"
+  "link": "https://example.com/post",
+  "privacyLevel": "SELF_ONLY",
+  "disableComment": true,
+  "disableDuet": true,
+  "disableStitch": true,
+  "inbox": false
 }
 ```
 

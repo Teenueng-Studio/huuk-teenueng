@@ -62,6 +62,7 @@ describe('X and TikTok publishing (mock)', () => {
     const result = await api.publishContentSocial(created.id, {
       platform: 'tiktok',
       message: 'Hello TikTok',
+      privacyLevel: 'SELF_ONLY',
     })
     expect(result.platform).toBe('tiktok')
     expect(result.url).toContain('tiktok.com')
@@ -72,5 +73,14 @@ describe('X and TikTok publishing (mock)', () => {
       platform: 'tiktok',
       message: 'Hello TikTok',
     })).rejects.toThrow(/video URL/)
+  })
+
+  it('refuses TikTok Direct Post without an explicit privacy choice', async () => {
+    await api.connectPlatform('tiktok', '@studio')
+    const created = await api.createContent({ title: 'Clip 2', videoUrl: 'https://example.com/clip.mp4' })
+    await expect(api.publishContentSocial(created.id, {
+      platform: 'tiktok',
+      message: 'Hello TikTok',
+    })).rejects.toThrow(/privacy/)
   })
 })

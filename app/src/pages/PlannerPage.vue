@@ -451,12 +451,12 @@ watch(
       </div>
     </div>
     <div class="mt"><CopyBar :text="assembled" compact /></div>
-    <div v-if="puguRow" class="pugu-sync-row">
+    <div v-if="puguRow" class="pugu-sync-row" style="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px">
       <span class="badge" :class="{
         'badge-success': puguRow.status === 'synced',
         'badge-warning': puguRow.status === 'pending',
         'badge-danger': puguRow.status === 'conflict',
-      }">
+      }" style="padding:2px 8px">
         Pugu: {{ puguRow.status }}
       </span>
       <span v-if="puguRow.lastError" class="text-2xs text-danger">{{ puguRow.lastError }}</span>

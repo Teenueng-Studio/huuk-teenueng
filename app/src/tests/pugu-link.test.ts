@@ -11,6 +11,9 @@ describe('safeHandoffUrl', () => {
 
   it('rejects anything else', () => {
     expect(safeHandoffUrl('http://pugu.teenueng.com/x')).toBeNull()
+    expect(safeHandoffUrl('http://127.0.0.1:8790/integrations/huuk/authorize?state=x')).toContain(
+      '127.0.0.1:8790',
+    )
     expect(safeHandoffUrl('https://composio.dev.evil.example/link')).toBeNull()
     expect(safeHandoffUrl('https://evil.example/link')).toBeNull()
     expect(safeHandoffUrl('not a url')).toBeNull()

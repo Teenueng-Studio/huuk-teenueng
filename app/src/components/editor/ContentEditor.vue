@@ -81,7 +81,7 @@ function detachPuguEntry(id: string): void {
   }
 }
 function openPuguEntry(id: string): void {
-  window.open(puguEntryUrl(entryTypeOf(id), undefined, id), '_blank', 'noopener')
+  window.open(puguEntryUrl(entryTypeOf(id), puguLink.value?.puguWorkspaceId, id), '_blank', 'noopener')
 }
 const { data: platforms } = usePlatforms()
 
@@ -656,7 +656,7 @@ function formatStamp(stamp: string): string {
           <span class="studio-btn-label">{{ t('studio.settings') }}</span>
         </button>
 
-        <template v-if="!canPublish && canWrite">
+        <template v-if="canWrite">
           <button v-if="status === 'draft'" type="button" class="studio-text-btn" :disabled="!canEdit" @click="setStatus('review')">
             {{ t('studio.submitReview') }}
           </button>
@@ -980,13 +980,17 @@ function formatStamp(stamp: string): string {
             <h3>{{ t('studio.inspector.context') }}</h3>
             <p>{{ t('studio.contextHint') }}</p>
           </div>
+          <p v-if="brain?.stale" class="m-0 text-xs text-muted" role="status">{{ t('pugu.staleBrain') }}</p>
           <div class="studio-field">
             <span class="studio-field-label">{{ t('studio.contextVoice') }}</span>
-            <p class="m-0 text-sm">{{ brand?.voice || '—' }}</p>
+            <p class="m-0 text-sm">{{ brand?.voice || brain?.voices?.[0]?.tone || '—' }}</p>
+            <p v-if="brain?.voices?.[0]?.do?.length" class="m-0 text-xs muted">{{ t('studio.contextDo') }}: {{ brain.voices[0].do.join(', ') }}</p>
+            <p v-if="brain?.voices?.[0]?.dont?.length" class="m-0 text-xs muted">{{ t('studio.contextDont') }}: {{ brain.voices[0].dont.join(', ') }}</p>
           </div>
           <div class="studio-field">
             <span class="studio-field-label">{{ t('studio.contextAudience') }}</span>
-            <p class="m-0 text-sm">{{ brand?.audience || '—' }}</p>
+            <p class="m-0 text-sm">{{ brand?.audience || brain?.audiences?.[0]?.title || '—' }}</p>
+            <p v-if="brain?.audiences?.[0]?.description" class="m-0 text-xs muted">{{ brain.audiences[0].description }}</p>
           </div>
           <div v-if="contentPuguUrl" class="studio-field">
             <a :href="contentPuguUrl" target="_blank" rel="noopener" class="text-sm">{{ t('pugu.openInPugu') }} ↗</a>

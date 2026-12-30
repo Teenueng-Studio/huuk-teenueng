@@ -90,7 +90,15 @@ const OAUTH_ERRORS: Record<string, string> = {
   github_failed: 'auth.githubFailed',
   teueneng_failed: 'auth.oidcFailed',
   teueneng_not_configured: 'auth.oidcNotConfigured',
-  teueneng_email_unverified: 'auth.googleEmailUnverified',
+  teueneng_email_unverified: 'auth.oidcEmailUnverified',
+  teueneng_missing_state: 'auth.oidcMissingState',
+  teueneng_state_mismatch: 'auth.oidcStateMismatch',
+  teueneng_state_unknown: 'auth.oidcStateUnknown',
+  teueneng_state_expired: 'auth.oidcStateExpired',
+  teueneng_provider_denied: 'auth.oidcProviderDenied',
+  teueneng_missing_code: 'auth.oidcMissingCode',
+  teueneng_token_exchange: 'auth.oidcTokenExchange',
+  teueneng_userinfo: 'auth.oidcUserinfo',
 }
 const oauthError = computed(() => {
   const code = typeof route.query.error === 'string' ? route.query.error : ''

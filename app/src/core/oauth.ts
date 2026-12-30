@@ -37,8 +37,10 @@ export function safeAuthorizeUrl(raw: string): string | null {
 export function safeHandoffUrl(raw: string): string | null {
   try {
     const url = new URL(raw)
-    if (url.protocol !== 'https:') return null
     const host = url.hostname.toLowerCase()
+    const local = host === 'localhost' || host === '127.0.0.1'
+    if (url.protocol === 'http:' && local) return url.toString()
+    if (url.protocol !== 'https:') return null
     if (host === 'teenueng.com' || host.endsWith('.teenueng.com')) return url.toString()
     return null
   } catch {

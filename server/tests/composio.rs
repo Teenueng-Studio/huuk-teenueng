@@ -151,8 +151,11 @@ async fn fake_composio() -> String {
                             json!({ "id": "post-1" })
                         }
                         "TIKTOK_QUERY_CREATOR_INFO" => json!({
+                            "creator_nickname": "Test Studio",
+                            "creator_avatar_url": "https://example.com/avatar.png",
                             "privacy_level_options": ["PUBLIC_TO_EVERYONE", "SELF_ONLY"]
                         }),
+                        "TIKTOK_UPLOAD_VIDEO" => json!({ "publish_id": "pub-1" }),
                         "TIKTOK_PUBLISH_VIDEO" => {
                             if arguments
                                 .get("video_url")
@@ -646,7 +649,7 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
                 .uri(format!("/api/content/{content_id}/social-publish"))
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(
-                    json!({ "platform": "tiktok", "message": "Composio test clip" }).to_string(),
+                    json!({ "platform": "tiktok", "message": "Composio test clip", "privacyLevel": "SELF_ONLY" }).to_string(),
                 ))
                 .expect("tiktok publish request"),
         )
@@ -663,12 +666,9 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
         Some("https://www.tiktok.com/@teststudio/video/123"),
         "tiktok share-url permalink"
     );
-    {
-        let mut store = state.write().await;
-        let content = store.content.first_mut().expect("seeded content");
-        content.video_url.clear();
-    }
-    let tiktok_no_video = router
+    // A retry of the same content+platform returns the stored permalink
+    // instead of posting a second TikTok video.
+    let tiktok_retry = router
         .clone()
         .oneshot(
             Request::builder()
@@ -676,7 +676,42 @@ async fn composio_connects_meta_facebook_then_instagram_and_publishes_reference_
                 .uri(format!("/api/content/{content_id}/social-publish"))
                 .header("content-type", "application/json")
                 .body(axum::body::Body::from(
-                    json!({ "platform": "tiktok", "message": "Composio test clip" }).to_string(),
+                    json!({ "platform": "tiktok", "message": "Composio test clip", "privacyLevel": "SELF_ONLY" }).to_string(),
+                ))
+                .expect("tiktok retry request"),
+        )
+        .await
+        .expect("tiktok retry response");
+    assert_eq!(tiktok_retry.status(), StatusCode::OK);
+    let retry_body: Value = axum::body::to_bytes(tiktok_retry.into_body(), usize::MAX)
+        .await
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .expect("tiktok retry body");
+    assert_eq!(
+        retry_body.get("url").and_then(Value::as_str),
+        Some("https://www.tiktok.com/@teststudio/video/123")
+    );
+    let empty_id = {
+        let mut store = state.write().await;
+        let mut draft = store.content.first().expect("seeded content").clone();
+        draft.id = "c-tiktok-empty".into();
+        draft.video_url.clear();
+        store
+            .content_workspace
+            .insert(draft.id.clone(), "ws-default".into());
+        store.content.push(draft);
+        "c-tiktok-empty".to_string()
+    };
+    let tiktok_no_video = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/api/content/{empty_id}/social-publish"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    json!({ "platform": "tiktok", "message": "Composio test clip", "privacyLevel": "SELF_ONLY" }).to_string(),
                 ))
                 .expect("tiktok publish without video request"),
         )
