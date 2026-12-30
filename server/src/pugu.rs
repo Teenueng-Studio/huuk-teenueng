@@ -9,6 +9,14 @@
 //! The token itself never appears in logs, errors, snapshots or frontend
 //! payloads: [`Debug`] prints presence only, and every error string is
 //! redacted before it leaves this module.
+//!
+//! Contract (Pugu issues #32–#38; see `docs/PUGU_INTEGRATION.md`):
+//! - Data namespace `/api/integrations/v1/*`
+//! - Workspace-scoped `pgi_` bearer tokens; Pugu resolves the workspace from
+//!   the token and ignores any client-supplied workspace id
+//! - Owner handoff at `GET /integrations/huuk/authorize`
+//! - Token exchange `POST /api/integrations/v1/token`
+//! - Errors `{ code, message }`
 use std::time::Duration;
 
 use serde_json::Value;
@@ -18,6 +26,17 @@ pub const DEFAULT_BASE_URL: &str = "https://pugu.teenueng.com";
 
 /// How long a pending OAuth `state`/`code` stays valid (single-use CSRF).
 pub const LINK_TTL_MIN: i64 = 10;
+
+/// Scopes Huuk requests during the owner handoff (Pugu #32).
+pub const LINK_SCOPES: &str = "brand:read,calendar:read,calendar:write";
+
+pub const PATH_HEALTH: &str = "/api/integrations/v1/health";
+pub const PATH_TOKEN: &str = "/api/integrations/v1/token";
+pub const PATH_REVOKE: &str = "/api/integrations/v1/token/revoke";
+pub const PATH_BRAND_BRAIN: &str = "/api/integrations/v1/brand-brain";
+pub const PATH_CALENDAR: &str = "/api/integrations/v1/content-calendar";
+pub const PATH_CALENDAR_UPSERT: &str = "/api/integrations/v1/content-calendar/upsert";
+pub const PATH_CALENDAR_BATCH: &str = "/api/integrations/v1/content-calendar/batch";
 
 /// Runtime settings, built from the environment at boot. Mirrors the optional
 /// [`crate::composio::ComposioSettings`] client: unconfigured means no calls
@@ -178,6 +197,12 @@ impl PuguSettings {
                         .to_string(),
                 );
             }
+            if status.as_u16() == 403 {
+                let detail = pugu_error_message(&text);
+                return Err(self.redact(&format!(
+                    "pugu denied this call (403 missing scope): {detail}"
+                )));
+            }
             if (status.as_u16() == 429 || status.is_server_error()) && attempt + 1 < attempts {
                 last_error = self.redact(&format!(
                     "pugu {} {}: HTTP {}",
@@ -188,21 +213,19 @@ impl PuguSettings {
                 tokio::time::sleep(backoff(attempt)).await;
                 continue;
             }
-            let message: String = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|body| {
-                    body.get("error")
-                        .and_then(|error| {
-                            error
-                                .get("message")
-                                .and_then(Value::as_str)
-                                .or_else(|| error.as_str())
-                        })
-                        .or_else(|| body.get("message").and_then(Value::as_str))
-                        .map(str::to_string)
-                })
-                .unwrap_or_else(|| format!("HTTP {}", status.as_u16()));
-            return Err(self.redact(&format!("pugu {} {}: {}", status.as_u16(), path, message)));
+            let message = pugu_error_message(&text);
+            let code = pugu_error_code(&text);
+            let prefix = match status.as_u16() {
+                409 => "pugu conflict (409)",
+                422 => "pugu rejected the row (422)",
+                other => return Err(self.redact(&format!("pugu {other} {path}: {message}"))),
+            };
+            let coded = if code.is_empty() {
+                message
+            } else {
+                format!("{code}: {message}")
+            };
+            return Err(self.redact(&format!("{prefix} {path}: {coded}")));
         }
         Err(last_error)
     }
@@ -211,8 +234,7 @@ impl PuguSettings {
     /// still requires the client to be configured so unconfigured Huuk never
     /// phones home).
     pub async fn health(&self) -> Result<Value, String> {
-        self.request(reqwest::Method::GET, "/api/integrations/huuk/health", None)
-            .await
+        self.request(reqwest::Method::GET, PATH_HEALTH, None).await
     }
 
     /// Exchanges a one-time link `code` for a workspace-scoped credential.
@@ -221,7 +243,7 @@ impl PuguSettings {
     pub async fn link_exchange(&self, code: &str, redirect_uri: &str) -> Result<Value, String> {
         self.request(
             reqwest::Method::POST,
-            "/api/integrations/huuk/link",
+            PATH_TOKEN,
             Some(serde_json::json!({
                 "code": code,
                 "redirect_uri": redirect_uri,
@@ -230,7 +252,21 @@ impl PuguSettings {
         .await
     }
 
+    /// Revokes the workspace-scoped credential at Pugu. Best-effort: unlink
+    /// still clears the local sealed copy if Pugu is unreachable.
+    pub async fn revoke_token(&self, credential: &str) -> Result<Value, String> {
+        self.request_as(
+            reqwest::Method::POST,
+            PATH_REVOKE,
+            Some(serde_json::json!({})),
+            credential,
+        )
+        .await
+    }
+
     /// Reads the Brand Brain read model for a linked Pugu workspace (#45).
+    /// The workspace is resolved from the bearer token; the id is kept for
+    /// call-site compatibility and is never sent as an authoritative query.
     pub async fn brand_brain(&self, pugu_workspace_id: &str) -> Result<Value, String> {
         let token = self.token()?.to_string();
         self.brand_brain_as(pugu_workspace_id, &token).await
@@ -239,16 +275,11 @@ impl PuguSettings {
     /// Same, with an explicit workspace-scoped credential (#44 handoff).
     pub async fn brand_brain_as(
         &self,
-        pugu_workspace_id: &str,
+        _pugu_workspace_id: &str,
         credential: &str,
     ) -> Result<Value, String> {
-        self.request_as(
-            reqwest::Method::GET,
-            &format!("/api/integrations/huuk/brand-brain?workspace={pugu_workspace_id}"),
-            None,
-            credential,
-        )
-        .await
+        self.request_as(reqwest::Method::GET, PATH_BRAND_BRAIN, None, credential)
+            .await
     }
 
     /// Lists content-calendar rows changed since `updated_since` (#46).
@@ -264,8 +295,11 @@ impl PuguSettings {
         credential: &str,
     ) -> Result<Value, String> {
         let path = match updated_since {
-            Some(since) => format!("/api/integrations/huuk/calendar?updated_since={since}"),
-            None => "/api/integrations/huuk/calendar".to_string(),
+            Some(since) => format!(
+                "{PATH_CALENDAR}?updatedSince={}",
+                url::form_urlencoded::byte_serialize(since.as_bytes()).collect::<String>()
+            ),
+            None => PATH_CALENDAR.to_string(),
         };
         self.request_as(reqwest::Method::GET, &path, None, credential)
             .await
@@ -283,14 +317,63 @@ impl PuguSettings {
         rows: Value,
         credential: &str,
     ) -> Result<Value, String> {
+        let count = rows.as_array().map(Vec::len).unwrap_or(1);
+        let path = if count > 1 {
+            PATH_CALENDAR_BATCH
+        } else {
+            PATH_CALENDAR_UPSERT
+        };
         self.request_as(
             reqwest::Method::POST,
-            "/api/integrations/huuk/calendar/upsert",
+            path,
             Some(serde_json::json!({ "rows": rows })),
             credential,
         )
         .await
     }
+}
+
+fn pugu_error_message(text: &str) -> String {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|body| {
+            body.get("message")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    body.get("error").and_then(|error| {
+                        error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .or_else(|| error.as_str())
+                            .map(str::to_string)
+                    })
+                })
+        })
+        .unwrap_or_else(|| {
+            if text.trim().is_empty() {
+                "request failed".to_string()
+            } else {
+                text.chars().take(200).collect()
+            }
+        })
+}
+
+fn pugu_error_code(text: &str) -> String {
+    serde_json::from_str::<Value>(text)
+        .ok()
+        .and_then(|body| {
+            body.get("code")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or_else(|| {
+                    body.get("error")
+                        .and_then(|error| error.get("code"))
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                })
+        })
+        .unwrap_or_default()
 }
 
 /// Capped exponential backoff with jitter: 200ms, 400ms, 800ms.
@@ -351,12 +434,9 @@ mod tests {
     /// bad bearer tokens with 401.
     async fn fake_pugu(hits: std::sync::Arc<std::sync::atomic::AtomicU32>) -> String {
         let app = Router::new()
+            .route(PATH_HEALTH, get(|| async { Json(json_health()) }))
             .route(
-                "/api/integrations/huuk/health",
-                get(|| async { Json(json_health()) }),
-            )
-            .route(
-                "/api/integrations/huuk/calendar",
+                PATH_CALENDAR,
                 get({
                     let hits = hits.clone();
                     move |headers: axum::http::HeaderMap| async move {
@@ -374,7 +454,14 @@ mod tests {
                 }),
             )
             .route(
-                "/api/integrations/huuk/calendar/upsert",
+                PATH_CALENDAR_UPSERT,
+                post(|Json(body): Json<Value>| async move {
+                    let rows = body.get("rows").cloned().unwrap_or(Value::Null);
+                    Json(serde_json::json!({ "ok": true, "rows": rows }))
+                }),
+            )
+            .route(
+                PATH_CALENDAR_BATCH,
                 post(|Json(body): Json<Value>| async move {
                     let rows = body.get("rows").cloned().unwrap_or(Value::Null);
                     Json(serde_json::json!({ "ok": true, "rows": rows }))
@@ -422,7 +509,7 @@ mod tests {
     #[tokio::test]
     async fn slow_pugu_times_out_instead_of_hanging() {
         let app = Router::new().route(
-            "/api/integrations/huuk/health",
+            PATH_HEALTH,
             get(|| async {
                 tokio::time::sleep(Duration::from_secs(5)).await;
                 Json(json_health())
@@ -465,5 +552,36 @@ mod tests {
             "401 must explain the fix, got: {error}"
         );
         assert!(!error.contains("stale-token"), "token must be redacted");
+    }
+
+    #[tokio::test]
+    async fn stable_error_contract_is_parsed() {
+        let app = Router::new().route(
+            PATH_BRAND_BRAIN,
+            get(|| async {
+                (
+                    axum::http::StatusCode::FORBIDDEN,
+                    axum::Json(serde_json::json!({
+                        "code": "missing_scope",
+                        "message": "brand:read is required"
+                    })),
+                )
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("listener");
+        let address = listener.local_addr().expect("address");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let settings = settings_for(&format!("http://{address}"), Some("test-token"));
+        let error = settings
+            .brand_brain_as("7", "pgi_workspace")
+            .await
+            .expect_err("403 must fail");
+        assert!(error.contains("missing scope"), "{error}");
+        assert!(error.contains("brand:read"), "{error}");
+        assert!(!error.contains("pgi_workspace"), "token must be redacted");
     }
 }

@@ -25,11 +25,11 @@ async fn fake_pugu() -> (
     let stored = upserts.clone();
     let app = Router::new()
         .route(
-            "/api/integrations/huuk/calendar",
+            "/api/integrations/v1/content-calendar",
             get(|| async { Json(json!({ "rows": [] })) }),
         )
         .route(
-            "/api/integrations/huuk/calendar/upsert",
+            "/api/integrations/v1/content-calendar/upsert",
             post(move |Json(body): Json<Value>| {
                 let stored = stored.clone();
                 async move {
@@ -44,6 +44,28 @@ async fn fake_pugu() -> (
                         }
                     }
                     Json(json!({ "ok": true }))
+                }
+            }),
+        )
+        .route(
+            "/api/integrations/v1/content-calendar/batch",
+            post({
+                let upserts = upserts.clone();
+                move |Json(body): Json<Value>| {
+                    let upserts = upserts.clone();
+                    async move {
+                        for row in body
+                            .get("rows")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default()
+                        {
+                            if let Some(id) = row.get("huukId").and_then(Value::as_str) {
+                                upserts.lock().unwrap().insert(id.to_string(), row);
+                            }
+                        }
+                        Json(json!({ "ok": true }))
+                    }
                 }
             }),
         )

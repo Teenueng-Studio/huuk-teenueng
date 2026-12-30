@@ -81,6 +81,15 @@ pub fn post_huuk_id(id: &str) -> String {
     format!("post:{id}")
 }
 
+/// Pugu may send title-case statuses (`Scheduled`); Huuk stores lowercase.
+pub fn normalize_status(status: &str) -> String {
+    match status.trim().to_ascii_lowercase().as_str() {
+        "draft" | "review" | "scheduled" | "published" | "archived" | "failed" | "idea"
+        | "planned" => status.trim().to_ascii_lowercase(),
+        other => other.to_string(),
+    }
+}
+
 pub fn content_huuk_id(id: &str) -> String {
     format!("content:{id}")
 }
@@ -246,7 +255,7 @@ fn comparable_part(row: &Value) -> Value {
         "goal": row.get("goal"),
         "platforms": row.get("platforms"),
         "hook": row.get("hook"),
-        "cta": row.get("caption"),
+        "cta": row.get("cta"),
         "date": row.get("date"),
         "time": row.get("time"),
         "status": row.get("status"),
@@ -327,6 +336,24 @@ pub async fn push_row(state: &AppState, workspace_id: &str, huuk_id: &str) -> Re
             Ok(())
         }
         Err(error) => {
+            // 409 means Pugu already has this huukId. Treat as success and
+            // pull on the next cycle instead of inserting a duplicate row.
+            if error.contains("409") {
+                let mut store = state.write().await;
+                let key = row_key(workspace_id, huuk_id);
+                store.pugu_pending.remove(&key);
+                store.pugu_rows.insert(
+                    key,
+                    PuguRowSync {
+                        huuk_id: huuk_id.to_string(),
+                        status: RowSyncStatus::Synced,
+                        hash: hash_value(&comparable_part(&row)),
+                        updated_at: now_iso(),
+                        last_error: None,
+                    },
+                );
+                return Ok(());
+            }
             let mut store = state.write().await;
             let key = row_key(workspace_id, huuk_id);
             let entry = store.pugu_rows.entry(key.clone()).or_insert(PuguRowSync {
@@ -580,6 +607,27 @@ pub async fn pull_workspace(state: &AppState, workspace_id: &str) -> Result<usiz
                 .as_ref()
                 .map(|current| hash_value(&comparable_part(current)))
                 .unwrap_or_default();
+            // No baseline yet (first sync, restart, or re-link). Do not treat
+            // that as a two-sided conflict: adopt a matching copy, otherwise
+            // push Huuk's current row.
+            if stored_hash.is_empty() {
+                let key = row_key(workspace_id, huuk_id);
+                if huuk_row.is_some() && huuk_hash == pugu_hash {
+                    store.pugu_rows.insert(
+                        key,
+                        PuguRowSync {
+                            huuk_id: huuk_id.to_string(),
+                            status: RowSyncStatus::Synced,
+                            hash: huuk_hash,
+                            updated_at: now_iso(),
+                            last_error: None,
+                        },
+                    );
+                } else if huuk_row.is_some() {
+                    mark_dirty(&mut store, workspace_id, huuk_id);
+                }
+                continue;
+            }
             let pugu_changed = pugu_hash != stored_hash;
             let huuk_changed = huuk_hash != stored_hash;
             match (pugu_changed, huuk_changed, huuk_row.is_some()) {
@@ -668,7 +716,7 @@ fn apply_pugu_row(
             post.time = text("time");
         }
         if !text("status").is_empty() {
-            post.status = text("status");
+            post.status = normalize_status(&text("status"));
         }
         if !text("caption").is_empty() {
             post.caption = text("caption");
@@ -686,7 +734,7 @@ fn apply_pugu_row(
             return false;
         };
         if !text("status").is_empty() {
-            store.content[index].status = text("status");
+            store.content[index].status = normalize_status(&text("status"));
         }
         if !text("caption").is_empty() {
             store.content[index].excerpt = text("caption");
@@ -882,7 +930,7 @@ mod tests {
         };
         let app = axum::Router::new()
             .route(
-                "/api/integrations/huuk/calendar",
+                "/api/integrations/v1/content-calendar",
                 get({
                     let fake = fake.clone();
                     move || {
@@ -903,7 +951,40 @@ mod tests {
                 }),
             )
             .route(
-                "/api/integrations/huuk/calendar/upsert",
+                "/api/integrations/v1/content-calendar/batch",
+                post({
+                    let fake = fake.clone();
+                    move |Json(body): Json<Value>| {
+                        let fake = fake.clone();
+                        async move {
+                            fake.upsert_calls.fetch_add(1, Ordering::SeqCst);
+                            if fake.fail_next.load(Ordering::SeqCst) {
+                                return (
+                                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                                    Json(
+                                        json!({ "code": "unavailable", "message": "pugu is down" }),
+                                    ),
+                                )
+                                    .into_response();
+                            }
+                            for row in body
+                                .get("rows")
+                                .and_then(Value::as_array)
+                                .cloned()
+                                .unwrap_or_default()
+                            {
+                                if let Some(id) = row.get("huukId").and_then(Value::as_str) {
+                                    fake.upserts.lock().unwrap().insert(id.to_string(), row);
+                                }
+                            }
+                            (axum::http::StatusCode::OK, Json(json!({ "ok": true })))
+                                .into_response()
+                        }
+                    }
+                }),
+            )
+            .route(
+                "/api/integrations/v1/content-calendar/upsert",
                 post({
                     let fake = fake.clone();
                     move |Json(body): Json<Value>| {
@@ -1050,9 +1131,33 @@ mod tests {
         let post = store.posts.iter().find(|p| p.id == "p-x1").expect("post");
         assert_eq!(post.caption, "Edited in Pugu");
         assert_eq!(post.time, "10:00");
-        assert_eq!(post.status, "Scheduled");
+        assert_eq!(post.status, "scheduled");
         // Huuk-authoritative fields are untouched by the pull.
         assert_eq!(post.topic, "Launch");
+    }
+
+    #[tokio::test]
+    async fn pull_without_a_baseline_does_not_false_conflict() {
+        let fake = Fake::default();
+        let base = fake_pugu(fake.clone()).await;
+        let (state, ws) = linked_state(&base).await;
+        {
+            let mut store = state.write().await;
+            seed_post(&mut store, &ws, "p-base");
+        }
+        let built = {
+            let store = state.read().await;
+            build_row(&store, &ws, "post:p-base").expect("row")
+        };
+        fake.rows.lock().unwrap().push(built);
+        pull_workspace(&state, &ws).await.expect("pull");
+        let store = state.read().await;
+        let entry = store
+            .pugu_rows
+            .get(&row_key(&ws, "post:p-base"))
+            .expect("baseline row");
+        assert_eq!(entry.status, RowSyncStatus::Synced);
+        assert!(!entry.hash.is_empty());
     }
 
     #[tokio::test]

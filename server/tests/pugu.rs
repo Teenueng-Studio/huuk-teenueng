@@ -42,7 +42,7 @@ async fn fake_pugu() -> (String, FakeState) {
     let state = shared.clone();
     let app = Router::new()
         .route(
-            "/api/integrations/huuk/link",
+            "/api/integrations/v1/token",
             post(|Json(body): Json<Value>| async move {
                 if body.get("code").and_then(Value::as_str) != Some("one-time-code") {
                     return Json(json!({ "error": { "message": "bad code" } }));
@@ -55,7 +55,7 @@ async fn fake_pugu() -> (String, FakeState) {
             }),
         )
         .route(
-            "/api/integrations/huuk/brand-brain",
+            "/api/integrations/v1/brand-brain",
             get(move || {
                 let state = state.clone();
                 async move {
@@ -70,6 +70,10 @@ async fn fake_pugu() -> (String, FakeState) {
                     (StatusCode::OK, Json(brain_fixture())).into_response()
                 }
             }),
+        )
+        .route(
+            "/api/integrations/v1/token/revoke",
+            post(|| async { Json(json!({ "ok": true })) }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await

@@ -85,15 +85,28 @@ pub async fn link_start(
             ));
         }
         let (workspace_id, workspace_name) = {
-            let workspace = store
-                .workspace(&workspace_id)
-                .ok_or_else(|| ApiError::not_found("workspace not found"))?;
-            if !workspace.pugu_workspace_id.is_empty() {
+            let credential_missing = !store.has_platform_token(&workspace_id, "pugu");
+            let (linked_id, name) = {
+                let workspace = store
+                    .workspace(&workspace_id)
+                    .ok_or_else(|| ApiError::not_found("workspace not found"))?;
+                (workspace.pugu_workspace_id.clone(), workspace.name.clone())
+            };
+            if !linked_id.is_empty() && !credential_missing {
                 return Err(ApiError::bad_request(
                     "this workspace is already linked to Pugu — unlink first to switch",
                 ));
             }
-            (workspace.id.clone(), workspace.name.clone())
+            if credential_missing && !linked_id.is_empty() {
+                // Restart or a failed vault left a half-link. Clear it so the
+                // owner can start a fresh handoff instead of being stuck.
+                if let Some(workspace) = store.workspace_mut(&workspace_id) {
+                    workspace.pugu_workspace_id.clear();
+                    workspace.pugu_workspace_name.clear();
+                    workspace.pugu_linked_at = None;
+                }
+            }
+            (workspace_id, name)
         };
         store.prune_ephemeral();
         let token = format!("pg-{}", random_hex(16));
@@ -110,12 +123,13 @@ pub async fn link_start(
     };
     let redirect_uri = callback_url(&public_url)?;
     let authorize = format!(
-        "{}/integrations/huuk/authorize?state={}&redirect_uri={}&workspace_id={}&workspace_name={}",
+        "{}/integrations/huuk/authorize?state={}&redirect_uri={}&workspace_id={}&workspace_name={}&scopes={}",
         settings.base_url,
         token,
         url_escape(&redirect_uri),
         workspace_id,
         url_escape(&workspace_name),
+        url_escape(crate::pugu::LINK_SCOPES),
     );
     let mut response = Json(json!({ "url": authorize })).into_response();
     if let Ok(cookie) = HeaderValue::from_str(&state_cookie(&token)) {
@@ -211,16 +225,25 @@ pub async fn link_callback(
         Ok(value) => value,
         Err(error) => return Ok(Redirect::to(&fail(&error)).into_response()),
     };
-    let credential = crate::composio::string_at(&exchanged, &["credential", "service_token"])
-        .map(str::to_string)
-        .unwrap_or_default();
-    let pugu_workspace_id =
-        crate::composio::string_at(&exchanged, &["workspace_id", "pugu_workspace_id"])
+    let credential = crate::composio::string_at(
+        &exchanged,
+        &["credential", "token", "service_token", "access_token"],
+    )
+    .map(str::to_string)
+    .unwrap_or_default();
+    let pugu_workspace_id = crate::composio::string_at(
+        &exchanged,
+        &["workspace_id", "workspaceId", "pugu_workspace_id"],
+    )
+    .map(str::to_string)
+    .unwrap_or_default();
+    let pugu_workspace_name =
+        crate::composio::string_at(&exchanged, &["workspace_name", "workspaceName", "name"])
             .map(str::to_string)
             .unwrap_or_default();
-    let pugu_workspace_name = crate::composio::string_at(&exchanged, &["workspace_name", "name"])
-        .map(str::to_string)
-        .unwrap_or_default();
+    if !credential.is_empty() && !credential.starts_with("pgi_") {
+        tracing::warn!("pugu link credential is missing the pgi_ prefix — storing it anyway so a staging Pugu can still link");
+    }
     if credential.is_empty() || pugu_workspace_id.is_empty() {
         return Ok(
             Redirect::to(&fail("Pugu did not return a workspace credential")).into_response(),
@@ -270,15 +293,26 @@ pub async fn link_status(
     })))
 }
 
-/// `DELETE /api/integrations/pugu/link` — owner unlinks. Clears the sealed
+/// `DELETE /api/integrations/pugu/link` — owner unlinks. Revokes the
+/// workspace credential at Pugu when reachable, then clears the sealed
 /// credential and the link fields so sync stops; already-synced rows are kept.
-/// Server-side revocation at Pugu awaits the Pugu counterpart's revoke
-/// endpoint — until then, treat an unlinked credential as compromised and
-/// rotate it in Pugu.
 pub async fn unlink(
     State(s): State<AppState>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, ApiError> {
+    let (settings, credential) = {
+        let mut store = s.write().await;
+        crate::handlers::require_perm(&mut store, &headers, "platforms.manage")?;
+        let ws_id = crate::handlers::active_workspace_id(&store, &headers)?;
+        crate::handlers::ensure_workspace_owner(&store, &headers, &ws_id)?;
+        let credential = store.platform_token(&ws_id, "pugu");
+        (store.pugu.clone(), credential)
+    };
+    if let Some(credential) = credential.as_deref() {
+        if let Err(error) = settings.revoke_token(credential).await {
+            tracing::warn!(%error, "pugu token revoke failed; clearing the local link anyway");
+        }
+    }
     {
         let mut store = s.write().await;
         crate::handlers::require_perm(&mut store, &headers, "platforms.manage")?;
@@ -290,6 +324,7 @@ pub async fn unlink(
             workspace.pugu_workspace_name.clear();
             workspace.pugu_linked_at = None;
         }
+        store.pugu_brain.remove(&ws_id);
     }
     Ok(Json(json!({ "ok": true })))
 }
