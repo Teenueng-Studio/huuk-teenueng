@@ -15,6 +15,7 @@ import type {
   ContentDraft, ContentPatchInput, CreatedAccount,
   ReviewCommentInput, ReviewDecisionInput, ReviewLinkCreateOptions,
   SocialPublishInput,
+  TikTokCreatorInfo,
 } from './contract'
 import { activeWorkspaceId } from '@/core/workspace'
 import {
@@ -399,6 +400,7 @@ export const createAdBoost = (input: {
   days: number
   countries: string[]
   storyId: string
+  accountId?: string
 }): Promise<{ campaignId: string }> => send('/api/ads/boost', 'POST', input)
 
 export const createAdCampaign = (input: CreateAdCampaignInput): Promise<{ campaignId: string }> =>
@@ -557,6 +559,19 @@ export const publishContentSocial = (
     schema: SocialPublishResultSchema,
   })
 
+const TikTokCreatorInfoSchema = z.object({
+  creatorNickname: z.string(),
+  creatorAvatarUrl: z.string(),
+  privacyLevelOptions: z.array(z.string()),
+  commentDisabled: z.boolean(),
+  duetDisabled: z.boolean(),
+  stitchDisabled: z.boolean(),
+  maxVideoPostDurationSec: z.number(),
+})
+
+export const getTikTokCreatorInfo = (): Promise<TikTokCreatorInfo> =>
+  req('/api/platforms/tiktok/creator-info', {}, { schema: TikTokCreatorInfoSchema })
+
 // Public review endpoints take the token in a header, not the URL, so proxy
 // access logs cannot be replayed as review links.
 const reviewHeaders = (token: string): Record<string, string> => ({ 'X-Review-Token': token })
@@ -609,6 +624,7 @@ const _api: Api = {
   scheduleContent, deleteContent, duplicateContent, listContentRevisions, getContentRevision,
   restoreContentRevision, listPublicContent, getPublicContent,
   publishContentSocial,
+  getTikTokCreatorInfo,
   createReviewLink, listReviewLinks, revokeReviewLink, getPublicReview, addReviewComment, submitReviewDecision,
 }
 void _api

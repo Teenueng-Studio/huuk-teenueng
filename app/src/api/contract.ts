@@ -262,6 +262,23 @@ export interface SocialPublishInput {
   platform?: 'facebook' | 'instagram' | 'threads' | 'x' | 'tiktok'
   message?: string
   link?: string
+  privacyLevel?: string
+  disableComment?: boolean
+  disableDuet?: boolean
+  disableStitch?: boolean
+  brandContentToggle?: boolean
+  brandOrganicToggle?: boolean
+  inbox?: boolean
+}
+
+export interface TikTokCreatorInfo {
+  creatorNickname: string
+  creatorAvatarUrl: string
+  privacyLevelOptions: string[]
+  commentDisabled: boolean
+  duetDisabled: boolean
+  stitchDisabled: boolean
+  maxVideoPostDurationSec: number
 }
 
 export interface SocialPublishResult {
@@ -386,6 +403,7 @@ export interface Api {
     days: number
     countries: string[]
     storyId: string
+    accountId?: string
   }): Promise<{ campaignId: string }>
   oauthStatus(platform: PlatformId): Promise<OauthStatus>
   startOauth(platform: PlatformId): Promise<OauthStart>
@@ -427,6 +445,7 @@ export interface Api {
   getPublicContent(slug: string): Promise<PublicContent>
 
   publishContentSocial(contentId: string, input: SocialPublishInput): Promise<SocialPublishResult>
+  getTikTokCreatorInfo(): Promise<TikTokCreatorInfo>
   createReviewLink(contentId: string, opts?: ReviewLinkCreateOptions): Promise<ReviewLinkCreated>
   listReviewLinks(contentId: string): Promise<ReviewLinkSummary[]>
   revokeReviewLink(id: string): Promise<{ ok: boolean }>
