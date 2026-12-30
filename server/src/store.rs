@@ -240,6 +240,9 @@ pub struct Store {
     /// Pending write-back overrides (e.g. failed social publishes), keyed
     /// `{workspace_id}:{huukId}`. Applied on the next push, then cleared.
     pub pugu_pending: HashMap<String, crate::pugu_sync::PendingWrite>,
+    /// Successful social publishes keyed `{workspace}:{content}:{platform}`.
+    /// A retry returns the stored permalink instead of posting again.
+    pub social_publishes: HashMap<String, crate::social::SocialPublishResult>,
     /// Bounded audit trail of Pugu write attempts, newest last.
     pub pugu_audit: std::collections::VecDeque<crate::pugu_sync::PuguAudit>,
     /// Pending Composio Connect Link attempts (memory-only, never persisted).
@@ -1322,6 +1325,13 @@ struct Snapshot {
     /// in while the snapshot never holds a usable bearer token.
     #[serde(default)]
     sessions: Vec<(String, Session)>,
+    /// Successful social publishes so a retry cannot create a duplicate post.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    social_publishes: HashMap<String, crate::social::SocialPublishResult>,
+    /// Pending OAuth/OIDC CSRF states. No provider tokens live here; persisting
+    /// them lets a login survive a routine process restart.
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    oauth_states: HashMap<String, crate::oauth::OAuthState>,
 }
 
 /// Atomically replaces `path` with `bytes` (write temp + rename).
@@ -1774,8 +1784,14 @@ impl Store {
     pub fn prune_ephemeral(&mut self) {
         let now = Utc::now();
         self.sessions.retain(|_, s| s.expires > now);
-        let window = Duration::minutes(crate::oauth::STATE_TTL_MIN);
-        self.oauth_states.retain(|_, st| now - st.created <= window);
+        self.oauth_states.retain(|_, st| {
+            let ttl = if st.platform == crate::handlers::OIDC_STATE_LABEL {
+                crate::handlers::OIDC_STATE_TTL_MIN
+            } else {
+                crate::oauth::STATE_TTL_MIN
+            };
+            now - st.created <= Duration::minutes(ttl)
+        });
         let pick_window = Duration::minutes(crate::oauth::PICK_TTL_MIN);
         self.oauth_picks
             .retain(|_, p| now - p.created <= pick_window);
@@ -2028,6 +2044,8 @@ impl Store {
                 .iter()
                 .map(|(key, session)| (key.clone(), session.clone()))
                 .collect(),
+            social_publishes: self.social_publishes.clone(),
+            oauth_states: self.oauth_states.clone(),
         };
         serde_json::to_vec_pretty(&snapshot).map_err(|e| format!("cannot serialize store: {e}"))
     }
@@ -2125,6 +2143,9 @@ impl Store {
             .into_iter()
             .filter(|(_, session)| session.expires > now)
             .collect();
+        store.social_publishes = snapshot.social_publishes;
+        store.oauth_states = snapshot.oauth_states;
+        store.prune_ephemeral();
         tracing::info!(sessions = store.sessions.len(), "restored live sessions");
         store.migrate_platforms();
         Ok(store)
@@ -3614,6 +3635,7 @@ impl Store {
             pugu_rows: HashMap::new(),
             pugu_last_poll: HashMap::new(),
             pugu_pending: HashMap::new(),
+            social_publishes: HashMap::new(),
             pugu_audit: std::collections::VecDeque::new(),
             mcp_sessions: HashMap::new(),
             oauth_states: HashMap::new(),

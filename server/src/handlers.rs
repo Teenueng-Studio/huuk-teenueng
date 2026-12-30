@@ -1685,13 +1685,62 @@ pub async fn github_login_callback(
 
 const OIDC_STATE_COOKIE: &str = "cp_oidc_state";
 const OIDC_ID_COOKIE: &str = "cp_oidc_id";
-/// Set when the IdP flow fails. While present, `/start` answers with a plain
-/// error page instead of redirecting again — a backend-side circuit breaker
-/// for the SPA's unconditional SSO redirect.
+/// Leftover lockout cookie from older deploys. `/start` always clears it so
+/// Try again can begin a fresh attempt.
 const OIDC_FAILED_COOKIE: &str = "cp_oidc_failed";
-const OIDC_STATE_LABEL: &str = "teenueng-login";
-const OIDC_STATE_MAX_AGE_SECS: i64 = 10 * 60;
+pub(crate) const OIDC_STATE_LABEL: &str = "teenueng-login";
+/// Login pages (password + 2FA) routinely take longer than a social-connect
+/// popup, so OIDC pending states last 30 minutes. Still single-use.
+pub(crate) const OIDC_STATE_TTL_MIN: i64 = 30;
+const OIDC_STATE_MAX_AGE_SECS: i64 = OIDC_STATE_TTL_MIN * 60;
+const OIDC_MAX_PENDING_STATES: usize = 8;
 const OIDC_ID_MAX_AGE_SECS: i64 = crate::store::SESSION_TTL_DAYS * 24 * 60 * 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OidcFail {
+    MissingState,
+    StateMismatch,
+    StateUnknown,
+    StateExpired,
+    ProviderDenied,
+    MissingCode,
+    NotConfigured,
+    TokenExchange,
+    Userinfo,
+    EmailUnverified,
+}
+
+impl OidcFail {
+    fn code(self) -> &'static str {
+        match self {
+            Self::MissingState => "teueneng_missing_state",
+            Self::StateMismatch => "teueneng_state_mismatch",
+            Self::StateUnknown => "teueneng_state_unknown",
+            Self::StateExpired => "teueneng_state_expired",
+            Self::ProviderDenied => "teueneng_provider_denied",
+            Self::MissingCode => "teueneng_missing_code",
+            Self::NotConfigured => "teueneng_not_configured",
+            Self::TokenExchange => "teueneng_token_exchange",
+            Self::Userinfo => "teueneng_userinfo",
+            Self::EmailUnverified => "teueneng_email_unverified",
+        }
+    }
+
+    fn log_reason(self) -> &'static str {
+        match self {
+            Self::MissingState => "missing_state",
+            Self::StateMismatch => "state_mismatch",
+            Self::StateUnknown => "state_unknown",
+            Self::StateExpired => "state_expired",
+            Self::ProviderDenied => "provider_denied",
+            Self::MissingCode => "missing_code",
+            Self::NotConfigured => "not_configured",
+            Self::TokenExchange => "token_exchange",
+            Self::Userinfo => "userinfo",
+            Self::EmailUnverified => "email_unverified",
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 struct OidcSettings {
@@ -1746,9 +1795,9 @@ fn oidc_settings() -> Option<OidcSettings> {
     })
 }
 
-fn oidc_state_cookie(state: &str, max_age_secs: i64) -> String {
+fn oidc_state_cookie(states: &str, max_age_secs: i64) -> String {
     use axum_extra::extract::cookie::{Cookie, SameSite};
-    Cookie::build((OIDC_STATE_COOKIE, state.to_string()))
+    Cookie::build((OIDC_STATE_COOKIE, states.to_string()))
         .path("/api/auth/oidc")
         .http_only(true)
         .secure(cookie_secure())
@@ -1756,6 +1805,37 @@ fn oidc_state_cookie(state: &str, max_age_secs: i64) -> String {
         .max_age(time::Duration::seconds(max_age_secs))
         .build()
         .to_string()
+}
+
+fn oidc_cookie_states(headers: &HeaderMap) -> Vec<String> {
+    cookie_value(headers, OIDC_STATE_COOKIE)
+        .unwrap_or("")
+        .split('.')
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
+fn oidc_join_states(states: &[String]) -> String {
+    states.join(".")
+}
+
+fn oidc_append_state(headers: &HeaderMap, state: &str) -> String {
+    let mut states = oidc_cookie_states(headers);
+    states.retain(|existing| existing != state);
+    states.push(state.to_string());
+    if states.len() > OIDC_MAX_PENDING_STATES {
+        let drop = states.len() - OIDC_MAX_PENDING_STATES;
+        states.drain(0..drop);
+    }
+    oidc_join_states(&states)
+}
+
+fn oidc_remove_state(headers: &HeaderMap, state: &str) -> String {
+    let mut states = oidc_cookie_states(headers);
+    states.retain(|existing| existing != state);
+    oidc_join_states(&states)
 }
 
 fn oidc_failed_cookie(max_age_secs: i64) -> String {
@@ -1796,32 +1876,62 @@ fn oidc_id_cookie(id_token: &str, max_age_secs: i64) -> String {
         .to_string()
 }
 
-async fn consume_oidc_state(s: &AppState, headers: &HeaderMap, state: Option<&str>) -> bool {
-    let Some(state) = state else {
-        return false;
+async fn consume_oidc_state(
+    s: &AppState,
+    headers: &HeaderMap,
+    state: Option<&str>,
+) -> Result<(), OidcFail> {
+    let Some(state) = state.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Err(OidcFail::MissingState);
     };
-    if cookie_value(headers, OIDC_STATE_COOKIE) != Some(state) {
-        return false;
+    // CSRF: the callback state must be one this browser started. Parallel tabs
+    // keep several pending values in the same cookie so a second `/start`
+    // cannot invalidate the first.
+    if !oidc_cookie_states(headers)
+        .iter()
+        .any(|pending| pending == state)
+    {
+        return Err(OidcFail::StateMismatch);
     }
     let mut store = s.write().await;
-    store.prune_ephemeral();
-    let Some(entry) = store.oauth_states.remove(state) else {
-        return false;
+    let Some(entry) = store.oauth_states.get(state).cloned() else {
+        store.prune_ephemeral();
+        return Err(OidcFail::StateUnknown);
     };
-    entry.platform == OIDC_STATE_LABEL
-        && Utc::now() - entry.created <= chrono::Duration::minutes(crate::oauth::STATE_TTL_MIN)
+    if entry.platform != OIDC_STATE_LABEL {
+        return Err(OidcFail::StateMismatch);
+    }
+    if Utc::now() - entry.created > chrono::Duration::minutes(OIDC_STATE_TTL_MIN) {
+        store.oauth_states.remove(state);
+        store.prune_ephemeral();
+        return Err(OidcFail::StateExpired);
+    }
+    store.oauth_states.remove(state);
+    store.prune_ephemeral();
+    Ok(())
 }
 
-fn oidc_error_redirect(frontend_url: &str, error: &str) -> Response {
+fn oidc_error_redirect(frontend_url: &str, fail: OidcFail, remaining_states: &str) -> Response {
+    tracing::warn!(reason = fail.log_reason(), "Teenueng SSO failed");
     // `local=1` tells the SSO root middleware not to bounce the browser back
-    // into `/start`, so a failed login can never become an infinite loop even
-    // before the SPA learns to render the error.
+    // into `/start`, so a failed login can never become an infinite loop.
+    // The lockout cookie is cleared: Try again must start a fresh attempt.
+    // Query stays on the path so the root SSO middleware sees `local=1` and
+    // does not bounce back into `/start`. The hash query is what the SPA
+    // router actually reads.
     let mut response = Redirect::temporary(&format!(
-        "{}/?local=1&auth_error={error}",
-        frontend_url.trim_end_matches('/')
+        "{}/?local=1&auth_error={}#/?local=1&auth_error={}",
+        frontend_url.trim_end_matches('/'),
+        fail.code(),
+        fail.code()
     ))
     .into_response();
-    for cookie in [oidc_state_cookie("", 0), oidc_failed_cookie(5 * 60)] {
+    let state_cookie = if remaining_states.is_empty() {
+        oidc_state_cookie("", 0)
+    } else {
+        oidc_state_cookie(remaining_states, OIDC_STATE_MAX_AGE_SECS)
+    };
+    for cookie in [state_cookie, oidc_failed_cookie(0)] {
         if let Ok(value) = HeaderValue::from_str(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
         }
@@ -1850,16 +1960,10 @@ pub async fn teueneng_login_reset(State(s): State<AppState>) -> Response {
 }
 
 /// `GET /api/auth/oidc/start` — start the Zitadel authorization-code flow.
+/// Always begins a fresh attempt: leftover lockout cookies are cleared, and a
+/// second tab or prefetch appends another pending state instead of replacing
+/// the first.
 pub async fn teueneng_login_start(State(s): State<AppState>, headers: HeaderMap) -> Response {
-    // Circuit breaker: after a failed flow the SPA (and a bookmark) may keep
-    // hitting `/start`. Answer once with a readable page instead of bouncing
-    // through the IdP again.
-    if cookie_value(&headers, OIDC_FAILED_COOKIE).is_some() {
-        return oidc_failure_page(
-            StatusCode::UNAUTHORIZED,
-            "The previous SSO attempt did not complete. Try again in a few minutes, or use local sign-in.",
-        );
-    }
     let frontend_url = {
         let store = s.read().await;
         store.oauth.frontend_url.clone()
@@ -1882,7 +1986,7 @@ pub async fn teueneng_login_start(State(s): State<AppState>, headers: HeaderMap)
     }
 
     let Ok(mut url) = Url::parse(&settings.authorize_url) else {
-        return oidc_error_redirect(&frontend_url, "teueneng_failed");
+        return oidc_error_redirect(&frontend_url, OidcFail::NotConfigured, "");
     };
     {
         let mut q = url.query_pairs_mut();
@@ -1893,7 +1997,13 @@ pub async fn teueneng_login_start(State(s): State<AppState>, headers: HeaderMap)
         q.append_pair("state", &state);
     }
     let mut response = Redirect::temporary(url.as_str()).into_response();
-    if let Ok(cookie) = HeaderValue::from_str(&oidc_state_cookie(&state, OIDC_STATE_MAX_AGE_SECS)) {
+    let cookie_states = oidc_append_state(&headers, &state);
+    if let Ok(cookie) =
+        HeaderValue::from_str(&oidc_state_cookie(&cookie_states, OIDC_STATE_MAX_AGE_SECS))
+    {
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    if let Ok(cookie) = HeaderValue::from_str(&oidc_failed_cookie(0)) {
         response.headers_mut().append(header::SET_COOKIE, cookie);
     }
     response
@@ -1909,21 +2019,35 @@ pub async fn teueneng_login_callback(
         let store = s.read().await;
         store.oauth.frontend_url.clone()
     };
-    if !consume_oidc_state(&s, &headers, q.state.as_deref()).await {
-        return Ok(oidc_error_redirect(&frontend_url, "teueneng_failed"));
+    let remaining_after = q
+        .state
+        .as_deref()
+        .map(|state| oidc_remove_state(&headers, state))
+        .unwrap_or_else(|| oidc_join_states(&oidc_cookie_states(&headers)));
+    if let Err(fail) = consume_oidc_state(&s, &headers, q.state.as_deref()).await {
+        return Ok(oidc_error_redirect(&frontend_url, fail, &remaining_after));
     }
     if q.error.is_some() {
-        return Ok(oidc_error_redirect(&frontend_url, "teueneng_failed"));
+        return Ok(oidc_error_redirect(
+            &frontend_url,
+            OidcFail::ProviderDenied,
+            &remaining_after,
+        ));
     }
     let Some(settings) = oidc_settings() else {
         return Ok(oidc_error_redirect(
             &frontend_url,
-            "teueneng_not_configured",
+            OidcFail::NotConfigured,
+            &remaining_after,
         ));
     };
-    let code = q.code.unwrap_or_default();
+    let code = q.code.clone().unwrap_or_default();
     if code.trim().is_empty() {
-        return Ok(oidc_error_redirect(&frontend_url, "teueneng_failed"));
+        return Ok(oidc_error_redirect(
+            &frontend_url,
+            OidcFail::MissingCode,
+            &remaining_after,
+        ));
     }
 
     let http = reqwest::Client::builder()
@@ -1956,7 +2080,11 @@ pub async fn teueneng_login_callback(
         .and_then(Value::as_str)
         .unwrap_or_default();
     if access_token.is_empty() {
-        return Ok(oidc_error_redirect(&frontend_url, "teueneng_failed"));
+        return Ok(oidc_error_redirect(
+            &frontend_url,
+            OidcFail::TokenExchange,
+            &remaining_after,
+        ));
     }
     let id_token = token_json
         .get("id_token")
@@ -1996,10 +2124,18 @@ pub async fn teueneng_login_callback(
             })
         })
         .unwrap_or(false);
+    if user_json.is_null() {
+        return Ok(oidc_error_redirect(
+            &frontend_url,
+            OidcFail::Userinfo,
+            &remaining_after,
+        ));
+    }
     if email.is_empty() || !email.contains('@') || !verified {
         return Ok(oidc_error_redirect(
             &frontend_url,
-            "teueneng_email_unverified",
+            OidcFail::EmailUnverified,
+            &remaining_after,
         ));
     }
     let preferred_name = user_json
@@ -2020,7 +2156,17 @@ pub async fn teueneng_login_callback(
         "Teenueng",
     )
     .await?;
-    for cookie in [oidc_state_cookie("", 0), oidc_failed_cookie(0)] {
+    let remaining = q
+        .state
+        .as_deref()
+        .map(|state| oidc_remove_state(&headers, state))
+        .unwrap_or_default();
+    let state_cookie = if remaining.is_empty() {
+        oidc_state_cookie("", 0)
+    } else {
+        oidc_state_cookie(&remaining, OIDC_STATE_MAX_AGE_SECS)
+    };
+    for cookie in [state_cookie, oidc_failed_cookie(0)] {
         if let Ok(value) = HeaderValue::from_str(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
         }
@@ -3022,6 +3168,11 @@ pub async fn import_metrics(
         return Err(ApiError::bad_request(&format!(
             "unknown platform '{platform}'"
         )));
+    }
+    if !store.demo_mode {
+        return Err(ApiError::bad_request(
+            "live metric import is not available — Ads spend and ROAS come from the Meta insights refresh, not a synthetic import",
+        ));
     }
     let fresh: Vec<Metric> = store
         .posts
@@ -5863,12 +6014,52 @@ pub async fn restore_content_revision(
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SocialPublishBody {
-    /// Only "facebook" is supported in the MVP.
+    /// facebook | instagram | threads | x | tiktok
     pub platform: String,
     /// Optional override; falls back to the content title/excerpt.
     pub message: String,
     /// Optional link to include in the Page post.
     pub link: String,
+    /// TikTok Direct Post: required privacy level from creator_info.
+    #[serde(default)]
+    pub privacy_level: String,
+    #[serde(default = "default_true")]
+    pub disable_comment: bool,
+    #[serde(default = "default_true")]
+    pub disable_duet: bool,
+    #[serde(default = "default_true")]
+    pub disable_stitch: bool,
+    #[serde(default)]
+    pub brand_content_toggle: bool,
+    #[serde(default)]
+    pub brand_organic_toggle: bool,
+    /// TikTok inbox upload instead of Direct Post.
+    #[serde(default)]
+    pub inbox: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn social_publish_key(workspace_id: &str, content_id: &str, platform: &str) -> String {
+    format!("{workspace_id}:{content_id}:{platform}")
+}
+
+fn map_publish_error(platform: &str, error: &str) -> ApiError {
+    let lower = error.to_ascii_lowercase();
+    if lower.contains("401")
+        || lower.contains("expired")
+        || lower.contains("unauthorized")
+        || lower.contains("invalid_token")
+        || lower.contains("session has expired")
+        || lower.contains("reconnect")
+    {
+        return ApiError::bad_request(&format!(
+            "{platform} connection expired — reconnect {platform} in Connections, then publish again"
+        ));
+    }
+    ApiError::bad_request(&format!("{platform} publish failed: {error}"))
 }
 
 /// `POST /api/content/{id}/social-publish` — publishes the content to the
@@ -5896,6 +6087,14 @@ pub async fn publish_content_social(
     match &out {
         Ok(Json(value)) => {
             let url = value.get("url").and_then(Value::as_str).map(str::to_string);
+            if let Ok(result) =
+                serde_json::from_value::<crate::social::SocialPublishResult>(value.clone())
+            {
+                let platform = result.platform.clone();
+                store
+                    .social_publishes
+                    .insert(social_publish_key(&ws_id, &content_id, &platform), result);
+            }
             crate::pugu_sync::note_social_outcome(
                 &mut store,
                 &ws_id,
@@ -5916,6 +6115,53 @@ pub async fn publish_content_social(
         }
     }
     out
+}
+
+/// `GET /api/platforms/tiktok/creator-info` — nickname, avatar and privacy
+/// options for the connected workspace TikTok account. The publish UI must
+/// show these before Direct Post.
+pub async fn tiktok_creator_info(
+    State(s): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    let (composio, owner, account_id) = {
+        let mut store = s.write().await;
+        require_perm(&mut store, &headers, "content.publish")?;
+        let ws_id = active_workspace_id(&store, &headers)?;
+        if !store.composio.configured() {
+            return Err(ApiError::bad_request(
+                "connect a TikTok account with Composio before publishing",
+            ));
+        }
+        let account = store
+            .workspace(&ws_id)
+            .and_then(|workspace| workspace.connections.iter().find(|c| c.id == "tiktok"))
+            .and_then(|connection| connection.active_composio_account("tiktok"))
+            .cloned()
+            .ok_or_else(|| {
+                ApiError::bad_request("connect a TikTok account with Composio before publishing")
+            })?;
+        (
+            store.composio.clone(),
+            crate::composio::owner_id(&ws_id),
+            account.connected_account_id,
+        )
+    };
+    let creator = crate::social::query_tiktok_creator_info(&composio, &owner, &account_id)
+        .await
+        .map_err(|error| map_publish_error("tiktok", &error))?;
+    let options = crate::composio::find_array(&creator, "privacy_level_options", 3)
+        .cloned()
+        .unwrap_or_default();
+    Ok(Json(json!({
+        "creatorNickname": crate::composio::find_string(&creator, "creator_nickname", 3).unwrap_or(""),
+        "creatorAvatarUrl": crate::composio::find_string(&creator, "creator_avatar_url", 3).unwrap_or(""),
+        "privacyLevelOptions": options,
+        "commentDisabled": crate::composio::find_string(&creator, "comment_disabled", 2).is_some(),
+        "duetDisabled": false,
+        "stitchDisabled": false,
+        "maxVideoPostDurationSec": creator.get("max_video_post_duration_sec").cloned().unwrap_or(json!(0)),
+    })))
 }
 
 async fn publish_content_social_inner(
@@ -5964,6 +6210,12 @@ async fn publish_content_social_inner(
         return Err(ApiError::bad_request(
             "supported publishing platforms: facebook, instagram, threads, x, tiktok",
         ));
+    }
+
+    // Retrying a successful publish must not create a second provider post.
+    let publish_key = social_publish_key(&ws_id, &id, platform);
+    if let Some(previous) = store.social_publishes.get(&publish_key).cloned() {
+        return Ok(Json(json!(previous)));
     }
 
     let default_message = if content.excerpt.trim().is_empty() {
@@ -6196,6 +6448,15 @@ async fn publish_content_social_inner(
             let owner = crate::composio::owner_id(&ws_id);
             let caption = with_link(&message);
             let video_url = content.video_url.clone();
+            let opts = crate::social::TikTokPublishOpts {
+                privacy_level: body.privacy_level.clone(),
+                disable_comment: body.disable_comment,
+                disable_duet: body.disable_duet,
+                disable_stitch: body.disable_stitch,
+                brand_content_toggle: body.brand_content_toggle,
+                brand_organic_toggle: body.brand_organic_toggle,
+                inbox: body.inbox,
+            };
             drop(store);
             let result = crate::social::publish_tiktok_composio(
                 &composio,
@@ -6203,9 +6464,10 @@ async fn publish_content_social_inner(
                 &account.connected_account_id,
                 &video_url,
                 &caption,
+                &opts,
             )
             .await
-            .map_err(|error| ApiError::bad_request(&format!("tiktok publish failed: {error}")))?;
+            .map_err(|error| map_publish_error("tiktok", &error))?;
             Ok(Json(json!(result)))
         }
         _ => {

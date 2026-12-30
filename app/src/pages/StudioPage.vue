@@ -49,6 +49,9 @@ watch(
   ([list, isWide, id]) => {
     if (!isWide || !list?.length) return
     if (id && list.some((row) => row.id === id)) return
+    // A newly created id can land before the list refetch. Keep it selected
+    // instead of snapping back to the previous first row.
+    if (id) return
     if (props.embedded) emit('update:id', list[0].id)
     else void router.replace(`/studio/${list[0].id}`)
   },
