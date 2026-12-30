@@ -32,6 +32,13 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Reject committed Composio secrets
+        run: |
+          if git grep -nE 'uak_[A-Za-z0-9_-]{10,}|ck_[A-Za-z0-9_-]{10,}' -- ':!docs/**' ':!**/*test*' ':!**/composio.rs'; then
+            echo "committed Composio secret material found" >&2
+            exit 1
+          fi
+
       - name: Check Rust Formatting
         working-directory: ./server
         run: cargo fmt --all -- --check
