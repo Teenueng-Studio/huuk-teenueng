@@ -34,7 +34,9 @@ jobs:
 
       - name: Reject committed Composio secrets
         run: |
-          if git grep -nE 'uak_[A-Za-z0-9_-]{10,}|ck_[A-Za-z0-9_-]{10,}' -- ':!docs/**' ':!**/*test*' ':!**/composio.rs'; then
+          # Require a token boundary so ordinary identifiers such as
+          # check_image_bounds or mock_flow_allowed are not treated as keys.
+          if git grep -nE '(^|[^A-Za-z0-9_])(uak_|ck_)[A-Za-z0-9_-]{10,}' -- ':!docs/**' ':!**/*test*' ':!**/composio.rs' ':!server/swagger/**'; then
             echo "committed Composio secret material found" >&2
             exit 1
           fi
