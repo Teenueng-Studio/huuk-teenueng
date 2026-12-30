@@ -146,6 +146,7 @@ pub async fn create_boost(
     };
     let adset_id = str_of(&adset, "id").to_string();
     if adset_id.is_empty() {
+        rollback_campaign(&ctx, &base, &campaign_id).await;
         return Err("ad set: Meta did not return an id".into());
     }
 
@@ -174,6 +175,14 @@ pub async fn create_boost(
         }
     };
     let ad_id = str_of(&ad, "id").to_string();
+    if ad_id.is_empty() {
+        rollback_campaign(&ctx, &base, &campaign_id).await;
+        return Err("ad: Meta did not return an id".into());
+    }
+
+    if let Err(error) = crate::ads::refresh_workspace_ads(state, workspace_id).await {
+        tracing::warn!(%error, "boost created but ads mirror refresh failed");
+    }
 
     let mut store = state.write().await;
     if let Some(workspace) = store.workspace_mut(workspace_id) {
